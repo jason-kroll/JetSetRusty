@@ -252,3 +252,14 @@ are fine — determinism is what matters.
   `-D warnings` clean, `cargo fmt --check` clean.
 - AGENTS.md scenario list updated.
 - Report: which code paths each scenario covers, and anything surprising found.
+
+## Status: COMPLETE (2026-11-22)
+
+All gaps closed: `1955227` (harm), `48b8330` (transitions), `804d588` (fuzz)
+added the scenarios, goldens, and test registrations; 73 scenario files with
+73 matching golden hash files, `cargo test --test replay` 24/24 green.
+Note: the `src/...` file:line cites above pre-date the lock-choreography
+refactor. Current locations: `game_change_level` is `src/game.rs:441` (Above
+guard :448-453), the Harm paths are `src/miner.rs:303` and :612, the
+Above/Below transition paths :487 and :532, the level constants
+`src/game.rs:34-44`.

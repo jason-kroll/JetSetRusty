@@ -247,3 +247,14 @@ six corrections were folded into this text:
    (tile domain, masked, proven-range, lossless, IO).
 6. **Inventory refreshed** against `d2e6f15` (per-file drift after the
    enum work; the unlisted `as u64: 8` pacer cast class added).
+
+## Status: COMPLETE (2026-11-22)
+
+The terminal gate was realized as Phase 7: the cast lints are denied in
+`Cargo.toml` (`45af60d`, `99864e6`, `07f5053`, `d73f862` with `d73f862` also
+denying `unwrap_used`), and every `as` left in `src/` is a documented
+deliberate residual (see NARROW-TYPES-RESIDUAL.md, `53b4172` / `294295b` /
+`df82ce7` / `c59d646`). Boundary signatures landed, e.g.
+`system_set_pixel(pos: usize, index: u8)` (`src/game_main.rs:300`),
+`buf_index(pos: i32) -> usize` (`src/video.rs:315`), `ROPE.ink: AtomicU8`
+(`src/rope.rs:132`). All gates green; goldens byte-identical throughout.

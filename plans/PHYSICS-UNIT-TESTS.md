@@ -461,3 +461,15 @@ Commit: `Extract pure fall_step from the miner fall branch`.
   (old + new) and all 22 replay goldens pass with zero golden-file changes.
 - `cargo clippy --all-targets -- -D warnings` clean, `cargo fmt --check` clean.
 - Nothing pushed; no changes outside the two source files.
+
+## Status: COMPLETE (2026-11-22)
+
+Pure cores landed and unit-tested: `a388651` (`tile_type_for` /
+`tile_type_ramp_for`, now `src/levels.rs:5041`/:5056), `38b1dd8`
+(`solid_check`, `src/miner.rs:197`), `044c142` (`jump_step`, :262), `9656605`
+(`ground_check`, :296), `53276af` (`fall_step`); 15 miner + 7 levels unit
+tests, all goldens byte-identical throughout (never `UPDATE_GOLDEN=1`).
+Note: the "verified facts" above pre-date the atomic-mirrors plan - the
+`GAME_STATE.miner_air`/`miner_jump` atomics no longer exist;
+`level_get_tile_type(tile: i32, air: i32, jump: i32)` takes them as
+parameters (`src/levels.rs:5077`) and `Miner` is at `src/game.rs:117`.

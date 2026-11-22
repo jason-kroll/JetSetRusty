@@ -117,3 +117,13 @@ Do not push. No golden or AGENTS.md changes needed for this one.
 
 - `change_level_above_guard` passes; full `cargo test` green; clippy and fmt
   clean; one commit on `src/game.rs` only.
+
+## Status: COMPLETE (2026-11-22)
+
+`2d3e5fc` landed `change_level_above_guard` (`src/game.rs:745-805`); full
+`cargo test` green, clippy `-D warnings` and `cargo fmt --check` clean. Note:
+the sketch above pre-dates the miner-parameter choreography - the current
+signature is `game_change_level(dir: Direction, miner: &mut Miner)`
+(`src/game.rs:441`, Above guard :448-453, `Direction` at :87), and the landed
+test locks with `.expect("GAME_STATE.miner lock poisoned")`, not `.unwrap()`
+(denied crate-wide).

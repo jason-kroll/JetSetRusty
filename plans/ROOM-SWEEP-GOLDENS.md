@@ -191,3 +191,12 @@ Commit-message style: imperative mood, no `type:` prefix, trailer required.
   --all-targets -- -D warnings` clean, `cargo fmt --check` clean.
 - Exactly one new commit on top of `2d3e5fc`; nothing pushed; `src/` game code
   untouched.
+
+## Status: COMPLETE (2026-11-22)
+
+`e1865a4` added `tests/scenarios/sweep-00.txt`..`sweep-59.txt` plus their 60
+golden files, the single `sweep()` test in `tests/replay.rs`, and
+`scripts/gen_sweep.py`; `cargo test --test replay` 24/24 green (56 unit + 24
+replay tests overall). Note: the "20 unit + 23 replay" count and the
+`2d3e5fc` base pin in the definition of done above pre-date later test
+growth; both were accurate when written.
