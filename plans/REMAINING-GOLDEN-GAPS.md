@@ -260,6 +260,6 @@ added the scenarios, goldens, and test registrations; 73 scenario files with
 73 matching golden hash files, `cargo test --test replay` 24/24 green.
 Note: the `src/...` file:line cites above pre-date the lock-choreography
 refactor. Current locations: `game_change_level` is `src/game.rs:441` (Above
-guard :448-453), the Harm paths are `src/miner.rs:303` and :612, the
+guard :448-454), the Harm paths are `src/miner.rs:303` and :612, the
 Above/Below transition paths :487 and :532, the level constants
 `src/game.rs:34-44`.

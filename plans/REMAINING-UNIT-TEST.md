@@ -124,6 +124,6 @@ Do not push. No golden or AGENTS.md changes needed for this one.
 `cargo test` green, clippy `-D warnings` and `cargo fmt --check` clean. Note:
 the sketch above pre-dates the miner-parameter choreography - the current
 signature is `game_change_level(dir: Direction, miner: &mut Miner)`
-(`src/game.rs:441`, Above guard :448-453, `Direction` at :87), and the landed
+(`src/game.rs:441`, Above guard :448-454, `Direction` at :87), and the landed
 test locks with `.expect("GAME_STATE.miner lock poisoned")`, not `.unwrap()`
 (denied crate-wide).

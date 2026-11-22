@@ -199,4 +199,4 @@ golden files, the single `sweep()` test in `tests/replay.rs`, and
 `scripts/gen_sweep.py`; `cargo test --test replay` 24/24 green (56 unit + 24
 replay tests overall). Note: the "20 unit + 23 replay" count and the
 `2d3e5fc` base pin in the definition of done above pre-date later test
-growth; both were accurate when written.
+growth; they reflect an earlier planning stage, not the tree at commit time.
