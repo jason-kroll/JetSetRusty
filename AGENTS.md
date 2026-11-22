@@ -45,7 +45,8 @@ This is one `Copy` `Dispatch { screen, pending }` in a `thread_local! Cell` in `
 | `common.rs` | `WIDTH=256`, `HEIGHT=192`, `Key` enum |
 | `video.rs` | Full rendering engine — `videoPixel` buffer, sprite drawing, two character sets (8px/128-char and 16px/96-char) |
 | `misc.rs` | 16-color `VIDEO_COLOUR` palette, `Timer` struct, `video_viewport` |
-| `cheat.rs` | "writetyper" cheat detection, level selection (1–60). The cheat flag lives in `GAME_STATE.cheat_enabled` (the old `static mut cheatEnabled` is gone). |
+| `rng.rs` | Safe-Rust vendoring of glibc's TYPE_3 `rand`/`srand` (wall-clock seed in live play, fixed seed in replay), pinned to libc's exact sequence by unit tests plus the golden replays |
+| `cheat.rs` | "writetyper" cheat detection, level selection (rooms 0-59 via 30 keys, Shift adds 30). The cheat flag lives in `GAME_STATE.cheat_enabled` (the old `static mut cheatEnabled` is gone). |
 | `die.rs` | Death animation and life-loss sequence |
 | `audio.rs` | Square-wave synth — 8-channel mixer (3 SFX + 5 music), polyphonic sequencer, stereo panning |
 | `title.rs` | Title screen — JSW logo, scrolling ticker, starts music |

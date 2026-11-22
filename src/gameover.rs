@@ -3,10 +3,10 @@ use crate::common::WIDTH;
 use crate::dispatch::{GameOverPhase, Pending, Screen, TitlePhase, queue_pending, set_screen};
 use crate::game_main::system_border;
 use crate::miner::miner_draw_sprite;
-use crate::video::video_pixel_fill;
+use crate::video::{
+    video_draw_sprite, video_pixel_fill, video_pixel_paper_fill, video_write_large,
+};
 use std::cell::{Cell, RefCell};
-
-use crate::video::{video_draw_sprite, video_pixel_paper_fill, video_write_large};
 
 static PLINTH_SPRITE: [u16; 16] = [
     14316, 30702, 0, 28662, 61431, 61431, 54619, 56251, 54619, 57339, 60791, 61175, 28022, 0,
