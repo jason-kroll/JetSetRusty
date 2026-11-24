@@ -513,18 +513,41 @@ pub(crate) fn video_draw_sprite(pos: i32, line: &[u16; 16], paper: u8, ink: u8) 
     }
 }
 
-fn text_code(text: &[u8], ink: &mut [u8; 2]) -> bool {
-    match text[0] {
-        0x1 => {
-            ink[0] = text[1];
-            true
+/// One parsed element of the embedded text grammar: a paper/ink control
+/// pair (control byte + argument) or a glyph byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextToken {
+    SetPaper(u8),
+    SetInk(u8),
+    Glyph(u8),
+}
+
+/// Parse the NUL-terminated string at the start of `text` into tokens.
+/// A NUL right after a 0x01/0x02 control byte is that control's argument,
+/// not the terminator, so control+argument pairs are consumed together (as
+/// in the C original); a dangling control byte ends the string.
+fn text_tokens(text: &[u8]) -> impl Iterator<Item = TextToken> + '_ {
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        if i >= text.len() {
+            return None;
         }
-        0x2 => {
-            ink[1] = text[1];
-            true
+        let byte = text[i];
+        if byte == 0x1 || byte == 0x2 {
+            let argument = text.get(i + 1).copied()?; // dangling: stop
+            i += 2;
+            if byte == 0x1 {
+                Some(TextToken::SetPaper(argument))
+            } else {
+                Some(TextToken::SetInk(argument))
+            }
+        } else if byte == 0 {
+            None // terminator
+        } else {
+            i += 1;
+            Some(TextToken::Glyph(byte))
         }
-        _ => false,
-    }
+    })
 }
 
 // used by game.c
@@ -532,23 +555,27 @@ pub(crate) fn video_write_large(x: i32, y: i32, text: &[u8]) {
     let mut x = x;
     let pos = y * WIDTH;
 
-    let text = &text[..find_string_end(text)];
-
     // WARN: Locks!
     let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
     let mut ink = TEXT_INK.with(|t| t.get());
 
-    let mut i = 0;
-    while i < text.len() {
-        if text_code(&text[i..], &mut ink) {
-            i += 2; // two-byte jump
-            continue;
-        }
+    for token in text_tokens(text) {
+        let byte = match token {
+            TextToken::SetPaper(paper) => {
+                ink[0] = paper;
+                continue;
+            }
+            TextToken::SetInk(ink_value) => {
+                ink[1] = ink_value;
+                continue;
+            }
+            TextToken::Glyph(byte) => byte,
+        };
 
         // Space is the offset for start of alphabet
-        let ch = usize::from(text[i] - b' ');
-        let byte = &CHAR_SET_LARGE[ch];
-        for line in byte.iter().take(CHAR_WIDTH).copied() {
+        let ch = usize::from(byte - b' ');
+        let glyph = &CHAR_SET_LARGE[ch];
+        for line in glyph.iter().take(CHAR_WIDTH).copied() {
             if (0..WIDTH).contains(&x) {
                 let start = pos + x;
                 for row in 0..i32::try_from(CHAR_HEIGHT_LARGE).expect("char height fits i32") {
@@ -560,46 +587,33 @@ pub(crate) fn video_write_large(x: i32, y: i32, text: &[u8]) {
             }
             x += 1;
         }
-        i += 1;
     }
 
     TEXT_INK.with(|t| t.set(ink));
 }
 
-// Length of the NUL-terminated string at the start of `text`. A NUL right
-// after a 0x01/0x02 control byte is that control's argument, not the
-// terminator, so control+argument pairs are skipped (as in the C original).
-fn find_string_end(text: &[u8]) -> usize {
-    let mut i = 0;
-    while i < text.len() {
-        match text[i] {
-            0 => break,
-            0x1 | 0x2 if i + 1 >= text.len() => break, // dangling control byte
-            0x1 | 0x2 => i += 2,                       // skip control + data byte
-            _ => i += 1,
-        }
-    }
-    i
-}
-
 // game.c
 pub(crate) fn video_write(pos: i32, text: &[u8]) {
-    let text = &text[..find_string_end(text)];
-
     // WARN: Locks
     let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
     let mut ink = TEXT_INK.with(|t| t.get());
 
     let mut pos = pos;
-    let mut i = 0;
 
-    while i < text.len() {
-        if text_code(&text[i..], &mut ink) {
-            i += 2; // In this case we have to jump 2 bytes
-            continue;
-        }
+    for token in text_tokens(text) {
+        let byte = match token {
+            TextToken::SetPaper(paper) => {
+                ink[0] = paper;
+                continue;
+            }
+            TextToken::SetInk(ink_value) => {
+                ink[1] = ink_value;
+                continue;
+            }
+            TextToken::Glyph(byte) => byte,
+        };
 
-        let ch = usize::from(text[i]);
+        let ch = usize::from(byte);
         let row = &CHAR_SET[ch];
         let width = usize::from(row[0]);
         for line in row.iter().take(width + 1).skip(1).copied() {
@@ -612,7 +626,6 @@ pub(crate) fn video_write(pos: i32, text: &[u8]) {
             }
             pos += 1;
         }
-        i += 1;
     }
 
     TEXT_INK.with(|t| t.set(ink));
