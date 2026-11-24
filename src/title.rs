@@ -37,6 +37,10 @@ static TEXT_END: usize = TEXT_TICKER.len() - 33;
 
 static COLOUR_CYCLE_ADJ: [u8; 6] = [1, 2, 3, 4, 5, 1];
 
+// Offsets of the paper/ink control-pair arguments inside TEXT_JSW.
+const PAPER_ARG_SLOT: usize = 1;
+const INK_ARG_SLOT: usize = 3;
+
 pub(crate) fn game_start() {
     video_pixel_fill(128 * WIDTH, 64 * WIDTH);
 
@@ -69,17 +73,17 @@ pub(crate) fn game_start() {
 pub(crate) fn do_title_ticker() {
     if audio_music_playing() {
         if VIDEO_FLASH.with(Cell::get) {
-            TEXT_JSW.with(|t| t.borrow_mut()[1] = b'\x0b');
-            TEXT_JSW.with(|t| t.borrow_mut()[3] = b'\x02');
+            TEXT_JSW.with(|t| t.borrow_mut()[PAPER_ARG_SLOT] = b'\x0b');
+            TEXT_JSW.with(|t| t.borrow_mut()[INK_ARG_SLOT] = b'\x02');
         } else {
-            TEXT_JSW.with(|t| t.borrow_mut()[1] = b'\x02');
-            TEXT_JSW.with(|t| t.borrow_mut()[3] = b'\x0b');
+            TEXT_JSW.with(|t| t.borrow_mut()[PAPER_ARG_SLOT] = b'\x02');
+            TEXT_JSW.with(|t| t.borrow_mut()[INK_ARG_SLOT] = b'\x0b');
         }
         return;
     }
 
     let cycle = COLOUR_CYCLE.with(Cell::get);
-    COLOUR_CYCLE.with(|c| c.set(COLOUR_CYCLE_ADJ[cycle as usize]));
+    COLOUR_CYCLE.with(|c| c.set(COLOUR_CYCLE_ADJ[usize::from(cycle)]));
 
     let pos = TEXT_POS.with(Cell::get);
     if pos < i32::try_from(TEXT_END).expect("TEXT_END fits i32") {

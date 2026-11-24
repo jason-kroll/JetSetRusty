@@ -333,6 +333,16 @@ pub(crate) fn do_game_drawer() {
     }
 }
 
+// Slot offsets inside the clock status string — each paper/ink control
+// pair costs two bytes, so the glyph slots the ticker rewrites sit at fixed
+// offsets: [4/7] hour tens/ones, [13/16] minute tens/ones, [19] the am/pm
+// marker.
+const CLOCK_HOUR_TENS_SLOT: usize = 4;
+const CLOCK_HOUR_ONES_SLOT: usize = 7;
+const CLOCK_MINUTE_TENS_SLOT: usize = 13;
+const CLOCK_MINUTE_ONES_SLOT: usize = 16;
+const CLOCK_AM_PM_SLOT: usize = 19;
+
 pub(crate) fn do_draw_clock() {
     let game = &*GAME_STATE;
 
@@ -346,12 +356,12 @@ pub(crate) fn do_draw_clock() {
         .lock()
         .expect("GAME_STATE.score_clock lock poisoned");
 
-    text[19] = if score_clock[2] != 0 { b'p' } else { b'a' };
-    text[16] = (score_clock[0] % 10) + b'0';
-    text[13] = (score_clock[0] / 10) + b'0';
-    text[7] = (score_clock[1] % 10) + b'0';
+    text[CLOCK_AM_PM_SLOT] = if score_clock[2] != 0 { b'p' } else { b'a' };
+    text[CLOCK_MINUTE_ONES_SLOT] = (score_clock[0] % 10) + b'0';
+    text[CLOCK_MINUTE_TENS_SLOT] = (score_clock[0] / 10) + b'0';
+    text[CLOCK_HOUR_ONES_SLOT] = (score_clock[1] % 10) + b'0';
     if score_clock[1] > 9 {
-        text[4] = (score_clock[1] / 10) + b'0';
+        text[CLOCK_HOUR_TENS_SLOT] = (score_clock[1] / 10) + b'0';
     }
 
     video_write_large(
@@ -672,13 +682,17 @@ pub(crate) fn game_draw_status() {
         &items_label[..],
     );
 
-    // DrawItems() equivalent
+    // DrawItems() equivalent: the two digit slots of the items count sit at
+    // fixed offsets (tens [4], ones [7]) after the leading control pairs.
+    const ITEMS_TENS_SLOT: usize = 4;
+    const ITEMS_ONES_SLOT: usize = 7;
+
     let score_items = game.score_items.load(Ordering::Relaxed);
     let mut items_text: Vec<u8> = vec![0x1, 0x0, 0x2, 0x6, b' ', 0x2, 0x7, b' ', 0];
 
-    items_text[7] = (score_items % 10) + b'0';
+    items_text[ITEMS_ONES_SLOT] = (score_items % 10) + b'0';
     if score_items > 9 {
-        items_text[4] = (score_items / 10) + b'0';
+        items_text[ITEMS_TENS_SLOT] = (score_items / 10) + b'0';
     }
 
     video_write_large(

@@ -13,6 +13,10 @@ thread_local! {
         const { RefCell::new(*b"\x01\x07\x02\x02JetSet Willy Loading\0") };
 }
 
+// Offsets of the paper/ink control-pair arguments inside LOADER_TEXT.
+const PAPER_ARG_SLOT: usize = 1;
+const INK_ARG_SLOT: usize = 3;
+
 pub(crate) fn do_loader_responder() {
     queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)))
 }
@@ -21,11 +25,11 @@ pub(crate) fn do_loader_ticker() {
     LOADER_TEXT.with(|t| {
         let mut text = t.borrow_mut();
         if VIDEO_FLASH.with(Cell::get) {
-            text[1] = 7;
-            text[3] = 2;
+            text[PAPER_ARG_SLOT] = 7;
+            text[INK_ARG_SLOT] = 2;
         } else {
-            text[1] = 2;
-            text[3] = 7;
+            text[PAPER_ARG_SLOT] = 2;
+            text[INK_ARG_SLOT] = 7;
         }
     });
     // Matches C's post-increment: transition when value was 256

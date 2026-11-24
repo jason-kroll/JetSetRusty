@@ -74,8 +74,8 @@ impl CodesState {
         self.pos = 0;
         self.pos_last = 0;
 
-        self.cell[0] = 0x01;
-        self.cell[2] = 0x02;
+        self.cell[CELL_PAPER_CTRL] = 0x01;
+        self.cell[CELL_INK_CTRL] = 0x02;
 
         draw_cursor(&self.code, &mut self.cell, 1);
         draw_cursor(&self.code, &mut self.cell, 2);
@@ -83,14 +83,14 @@ impl CodesState {
     }
 
     fn do_codes_drawer(&mut self) {
-        self.cell[3] = 0x07;
+        self.cell[CELL_INK_ARG] = 0x07;
         draw_cursor(&self.code, &mut self.cell, self.pos);
 
         if self.key == 0 {
             return;
         }
 
-        self.cell[3] =
+        self.cell[CELL_INK_ARG] =
             u8::try_from(self.code[usize::try_from(self.pos_last).expect("cursor pos 0..=3")])
                 .expect("code char fits u8");
         draw_cursor(&self.code, &mut self.cell, self.pos_last);
@@ -100,11 +100,11 @@ impl CodesState {
 
     fn do_codes_ticker(&mut self) {
         if VIDEO_FLASH.with(Cell::get) {
-            self.cell[0] = 0x02;
-            self.cell[2] = 0x01;
+            self.cell[CELL_PAPER_CTRL] = 0x02;
+            self.cell[CELL_INK_CTRL] = 0x01;
         } else {
-            self.cell[0] = 0x01;
-            self.cell[2] = 0x02;
+            self.cell[CELL_PAPER_CTRL] = 0x01;
+            self.cell[CELL_INK_CTRL] = 0x02;
         }
 
         if self.key < 1 {
@@ -206,10 +206,19 @@ const CODES_SPRITE: [[i32; 16]; 4] =
     [ 32766, 50691, 49149, 49149, 49149, 49151, 65535, 65023, 63999, 61951, 59903, 57599, 63999, 63997, 65435, 32766 ]
     ];
 
+// Wire layout of `cell`, consumed by video_write's control-byte grammar:
+// [paper ctrl, paper arg, ink ctrl, ink arg, block glyph, block glyph,
+//  terminator]. The paper arg doubles as the entered code digit — the two
+// block glyphs of a cursor cell are drawn in that paper colour, which is
+// why draw_cursor rewrites it per cell.
+const CELL_PAPER_CTRL: usize = 0;
+const CELL_PAPER_ARG: usize = 1;
+const CELL_INK_CTRL: usize = 2;
+const CELL_INK_ARG: usize = 3;
+
 fn draw_cursor(code: &[i32; 4], cell: &mut [u8; 7], pos: i32) {
     let pixel = 88 * WIDTH + 16 * 8;
-    // In the original code, cell[1] gets mutated. Don't immediately know why or what for.
-    cell[1] = u8::try_from(code[usize::try_from(pos).expect("cursor pos 0..=3")])
+    cell[CELL_PAPER_ARG] = u8::try_from(code[usize::try_from(pos).expect("cursor pos 0..=3")])
         .expect("code char fits u8");
     video_write(pixel + pos * 24, &cell[..]);
     video_write(pixel + 8 * WIDTH + pos * 24, &cell[..]);

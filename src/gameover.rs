@@ -49,23 +49,27 @@ pub(crate) fn gameover_drawer() {
     TEXT_OVER.with(|t| video_write_large(18 * 8, 6 * 8, &t.borrow()[..]));
 }
 
-// Scroll the per-letter ink colours of a "GAME"/"OVER" text buffer. Each
-// letter is preceded by a 0x02 ink-control byte, so its colour argument sits
-// at offset 3 + 4*i; letter i gets (base + i) & 7, and base advances every 4
-// ticks (bootTicks >> 2) — C writes GAME's four slots first, then OVER's.
-fn scroll_text_inks(text: &'static std::thread::LocalKey<RefCell<[u8; 18]>>, base: &mut i32) {
+// Each letter is preceded by a 0x02 ink-control byte, so letter i's colour
+// argument sits at INK_ARG_BASE + INK_ARG_STRIDE * i; letter i gets
+// (base + i) & 7, and base advances every 4 ticks (bootTicks >> 2) — C
+// writes GAME's four slots first, then OVER's.
+const INK_ARG_BASE: usize = 3;
+const INK_ARG_STRIDE: usize = 4;
+
+fn scroll_text_inks(text: &'static std::thread::LocalKey<RefCell<[u8; 18]>>, base: i32) -> i32 {
+    let mut next = base;
     for i in 0..4 {
-        let slot = 3 + 4 * i;
-        let colour = u8::try_from(*base & 0x7).expect("3-bit mask");
+        let slot = INK_ARG_BASE + INK_ARG_STRIDE * i;
+        let colour = u8::try_from(next & 0x7).expect("3-bit mask");
         text.with(|t| t.borrow_mut()[slot] = colour);
-        *base += 1;
+        next += 1;
     }
+    next
 }
 
 pub(crate) fn gameover_ticker() {
-    let mut c = BOOT_TICKS.with(Cell::get) >> 2;
-    scroll_text_inks(&TEXT_GAME, &mut c);
-    scroll_text_inks(&TEXT_OVER, &mut c);
+    let c = scroll_text_inks(&TEXT_GAME, BOOT_TICKS.with(Cell::get) >> 2);
+    scroll_text_inks(&TEXT_OVER, c);
 
     BOOT_TICKS.with(|c| c.set(c.get() + 1));
 
