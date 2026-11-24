@@ -12,8 +12,8 @@ Gaps to close, in order:
 1. `harm.txt` — death by `TileType::Harm` (spikes). Different death path from
    the robot collision in `death.txt`.
 2. `transitions.txt` — room-above transition (`miner.y < 0` →
-   `game_change_level(Above)`, `src/miner.rs:506`) and room-below transition
-   (`tile & 512` → Below, `src/miner.rs:427`).
+   `game_change_level(Above)`, `src/miner.rs:576`) and room-below transition
+   (`tile & 512` → Below, `src/miner.rs:298`).
 3. `fuzz.txt` (optional, if 1–2 went smoothly) — seeded random input.
 
 ---
@@ -46,11 +46,11 @@ Boot sequence used by every gameplay scenario (copy this):
 300 enter          # start the game (starts in The Bathroom, level 33)
 ```
 
-Useful level constants (`src/game.rs:49-58`): THEBATHROOM=33, FIRSTLANDING=28,
+Useful level constants (`src/game.rs:34-44`): THEBATHROOM=33, FIRSTLANDING=28,
 THEDRIVE=4, ONTHEROOF=18, MASTERBEDROOM=35, COLDSTORE=25, QUIRKAFLEEG=16,
 SWIMMINGPOOL=31, THEBEACH=57. Rope rooms: 16, 18, 25, 31, 57.
 
-`Direction` enum (`src/game.rs:86`): `Above=0, Right=1, Below=2, Left=3`, and
+`Direction` enum (`src/game.rs:87`): `Above=0, Right=1, Below=2, Left=3`, and
 each room's `LevelData.map` is `[above, right, below, left]` (see
 `src/levels.rs`). E.g. First Landing (28) has `map=[34,27,22,29]`: up→34
 (Top Landing), right→27, down→22, left→29.
@@ -124,8 +124,8 @@ for r in range(16):
 
 ## 3. Scenario 1: `harm.txt` (spike death)
 
-Target code: `src/miner.rs:435` (Harm tile under Willy → `die_action`) and
-`src/miner.rs:541` (sprite overlapping Harm → `die_action`).
+Target code: `src/miner.rs:303` (Harm tile under Willy → `die_action`) and
+`src/miner.rs:612` (sprite overlapping Harm → `die_action`).
 
 Concrete starting point: First Landing (level 28) has a spike patch
 (`Harm`) at cols 28–30, rows 3–7 → pixels x=224–247, y=24–63, with a platform
@@ -151,9 +151,9 @@ confirmed, finalize the scenario (section 5).
 
 ## 4. Scenario 2: `transitions.txt` (room above + room below)
 
-Targets: `src/miner.rs:506` (`miner.y < 0` → Above) and `src/miner.rs:427`
+Targets: `src/miner.rs:576` (`miner.y < 0` → Above) and `src/miner.rs:298`
 (`tile & 512` → Below). Also pins the `941841d` room-above special case in
-`game_change_level` (`src/game.rs:419`).
+`game_change_level` (`src/game.rs:504`).
 
 - **Above**: First Landing (28) has up→34 and row 0 is open (`Space`) at
   cols 2–9 → pixels x=16–79. Draft:
@@ -259,7 +259,7 @@ All gaps closed: `1955227` (harm), `48b8330` (transitions), `804d588` (fuzz)
 added the scenarios, goldens, and test registrations; 73 scenario files with
 73 matching golden hash files, `cargo test --test replay` 24/24 green.
 Note: the `src/...` file:line cites above pre-date the lock-choreography
-refactor. Current locations: `game_change_level` is `src/game.rs:441` (Above
-guard :448-454), the Harm paths are `src/miner.rs:303` and :612, the
+refactor. Current locations: `game_change_level` is `src/game.rs:504` (Above
+guard :510-518), the Harm paths are `src/miner.rs:303` and :612, the
 Above/Below transition paths :487 and :532, the level constants
 `src/game.rs:34-44`.

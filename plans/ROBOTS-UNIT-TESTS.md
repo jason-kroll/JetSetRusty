@@ -28,36 +28,39 @@ plan if it grows beyond the sketch below.
   whole-struct equality (the `gfx` field is
   `Option<&'static [[u16; 16]; 8]>`, which both derives handle).
 - `Robot::step(&mut self, miner: &Miner)` matches on `move_` and calls the
-  nine handlers (`src/robots.rs:72`); `draw` matches on `self.draw` (`:86`).
-- The horizontal walkers `do_move_left`/`do_move_right` (`:1181`/`:1193`),
-  the vertical walkers `do_move_up`/`do_move_down` (`:1205`/`:1218`), and
-  `do_move_static` (`:1231`) are **already pure** — they mutate only the
+  nine handlers (`src/robots.rs:108`); `draw` matches on `self.draw` (`:122`).
+- The horizontal walkers `do_move_left`/`do_move_right` (`:1219`/`:1231`),
+  the vertical walkers `do_move_up`/`do_move_down` (`:1243`/`:1255`), and
+  `do_move_static` (`:1267`) are **already pure** — they mutate only the
   `Robot` struct. They have zero tests only because everything in
   `robots.rs` is module-private; an in-file test module sees private items.
 - C quirk worth a test name: `do_move_up` clamps `pos = min` at the bounce
-  (`:1215-1216`) but `do_move_down` does **not** clamp `pos = max`
-  (comment at `:1227-1229`); both flip their `move_` variant.
-- `do_move_maria` (`:1272`) is pure except for one
-  `GAME_STATE.clock_ticks.load(Ordering::Relaxed)` at `:1279`
+  (`:1249-1251`) but `do_move_down` does **not** clamp `pos = max`
+  (comment at `:1262`); both flip their `move_` variant.
+- `do_move_maria` (`:1316`) is pure — it takes `clock_ticks` as a
+  parameter; the one `GAME_STATE.clock_ticks.load(Ordering::Relaxed)`
+  lives in `robots_ticker` (`:1353`)
   (`clock_ticks: AtomicI32`, `src/game.rs:136`). `Miner` (`src/game.rs:117`)
   has `pub(crate)` fields; `Miner::default()` gives `y = 0, air = 0`.
   Maria's rule: `y < 96 && air == 0` → `f_index = 3`; else
   `y < 104 && air == 0` → `f_index = 2`; else
   `f_index = (clock_ticks & 2) >> 1`.
-- `do_move_arrow_left` (`:1244`) / `do_move_arrow_right` (`:1258`) mix pure
-  arithmetic (`max -= / += 1`, wrap at `< 0` → 255 / `> 255` → 0,
-  `min = max * 8`) with side effects: `AUDIO_PAN_X.with(|c| c.set(256|0))`
-  + `audio_sfx(Sfx::Arrow)` exactly when post-step `max == 44` (left, pan
-  set to 256) / `== 244` (right, pan set to 0). `AUDIO_PAN_X` is a
-  thread-local `Cell<i32>`
+- after commit 3 below, the arrow cores `arrow_step_left`/`arrow_step_right`
+  (`:1282`/`:1292`) are pure (`max -= / += 1`, wrap at `< 0` → 255 /
+  `> 255` → 0, `min = max * 8`, returning whether post-step `max == 44`
+  (left) / `== 244` (right)); the wrappers `do_move_arrow_left`/
+  `do_move_arrow_right` (`:1302`/`:1309`) keep the side effects:
+  `AUDIO_PAN_X.with(|c| c.set(256|0))` + `audio_sfx(Sfx::Arrow)`.
+  `AUDIO_PAN_X` is a thread-local `Cell<i32>`
   (`src/audio.rs:260`); `audio_sfx` (`src/audio.rs:485`) reads it, so pan
   must still be set **before** the sfx call.
-- `robots_init` (`:1329`) copies `ROBOT_START[level]`
-  (`static [[Robot; 8]; 60]`, `src/robots.rs:566`), then blanks slots
-  0..2's `move_`/`draw` iff `level == MASTERBEDROOM && mode == Maria`
+- after commit 4 below, `robots_for` (`:1369`) copies `ROBOT_START[level]`
+  (`static [[Robot; 8]; 60]`, `src/robots.rs:604`), then blanks slots
+  0..2's `move_`/`draw` iff `level == MASTERBEDROOM && mode == Maria`;
+  `robots_init` (`:1382`) reads level/mode from `GAME_STATE` and delegates
   (`MASTERBEDROOM = 35`, `src/game.rs:43`; `GameMode` enum `src/game.rs:63`).
 - Robot state lives in `ROBOT_THIS: RefCell<[Robot; 8]>` thread-local
-  (`:1172`) — pure tests never touch it, so no `borrow` pitfalls.
+  (`:1211`) — pure tests never touch it, so no `borrow` pitfalls.
 - Parallel-test rule: the only existing `GAME_STATE`-mutating test is
   `game::tests::change_level_above_guard` (single fn). Every test added here
   calls ONLY pure fns taking plain parameters — never `GAME_STATE` — so they
@@ -75,9 +78,9 @@ plan if it grows beyond the sketch below.
 ## Commit 1 — pass clock_ticks into Maria's step
 
 `clock_ticks` is a `Relaxed` atomic load with no side effects. Two Maria
-robots exist (her two colour layers, room 35 only, `src/robots.rs:918-919`),
+robots exist (her two colour layers, room 35 only, `src/robots.rs:956-957`),
 and nothing in the `robots_ticker` loop writes `clock_ticks` (the writes at
-`src/game.rs:543`/`:560` run after `robots_ticker` at `:539` returns), so
+`src/game.rs:606`/`:623` run after `robots_ticker` at `:602` returns), so
 loading it once per tick instead of inside Maria's step is unobservable:
 
 ```rust
@@ -342,10 +345,10 @@ fn robots_for_returns_the_table_row_verbatim() {
 }
 ```
 
-(Verified: `ROBOT_START[0]` slot 2 is `Move::Down`, `src/robots.rs:570`; room
-33 slot 0 is `Move::Left`, `src/robots.rs:898`; and `robots_init` (`:1329-1347`) does
-nothing besides the copy and the Master-Bedroom blank, so the equality
-holds.)
+(Verified: `ROBOT_START[0]` slot 2 is `Move::Down`, `src/robots.rs:608`; room
+33 slot 0 is `Move::Left`, `src/robots.rs:936`; and `robots_for` (`src/robots.rs:1369-1380`)
+plus `robots_init` (`:1382-1386`) do nothing besides the copy and the
+Master-Bedroom blank, so the equality holds.)
 
 ## Commit 5 (optional) — video `_inner` cores for the robot draws
 
@@ -353,7 +356,7 @@ Follows the existing pattern `video_draw_rope_seg_inner(pixels: &mut
 [Pixel], pos, ink)` (`src/video.rs:386`): extract
 `video_draw_robot_inner(pixels: &mut [Pixel], pos, line, ink)` and
 `video_draw_sprite_inner(...)` from the `VIDEO_PIXEL`-locking bodies
-(`src/video.rs:467`/`:498`), keep the locking wrappers, then in robots.rs
+(`src/video.rs:467`/`:488`), keep the locking wrappers, then in robots.rs
 test-render a `ROBOT_GFX` frame into a `vec![Pixel::default(); WIDTH *
 HEIGHT]` scratch and assert ink values and `B_ROBOT | B_LEVEL` flags via
 the existing `video_pixel_has_willy`-style accessors (the flags are
@@ -396,4 +399,5 @@ than the two `_inner` extractions, stop and split it into its own plan.
 Unit tests 56 -> 68; all 24 replay tests (73 scenarios incl. sweep-00..59)
 byte-identical throughout; fmt/clippy/test/build green after every commit.
 Reviewer verdict on the full diff: SOUND, no code defects; the one stale
-plan citation (`:597`) fixed to `:898` above.
+plan citation (`:597`) fixed to `:898` above (that ref is now `:936` after
+the later source-line refresh).

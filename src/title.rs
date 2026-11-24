@@ -65,7 +65,10 @@ pub(crate) fn game_start() {
     }
 
     GAME_STATE.set_mode(GameMode::Normal);
+    // gamePaused = 0 (both halves of the old combined int, for the same
+    // exact reset-state parity as game_game_reset)
     GAME_STATE.paused.store(false, Ordering::Relaxed);
+    GAME_STATE.pause_anim.store(0, Ordering::Relaxed);
 
     set_screen(Screen::Game(GamePhase::Init));
 }

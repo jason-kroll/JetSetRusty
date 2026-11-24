@@ -6,7 +6,7 @@ one new test module in `src/game.rs`, one commit. Do not push.
 
 ## The guard under test
 
-`src/game.rs:412-432`, `game_change_level(dir)`: on `Direction::Above` it
+`src/game.rs:504-562`, `game_change_level(dir)`: on `Direction::Above` it
 computes `target = level_dir(Above)` = the current room's `map[0]`; if
 
 ```rust
@@ -20,7 +20,7 @@ replay's `set level` already exercises it every run).
 
 Reference facts (verified):
 
-- `Direction` enum at `src/game.rs:86`: `Above=0, Right=1, Below=2, Left=3`;
+- `Direction` enum at `src/game.rs:87`: `Above=0, Right=1, Below=2, Left=3`;
   each room's `LevelData.map` in `src/levels.rs` is `[above, right, below, left]`.
 - above→THEDRIVE(4): level **45** ("Under the Drive"). above→FIRSTLANDING(28):
   level **22** ("Main Stairway"). First Landing (28) above→34 (Top Landing).
@@ -120,10 +120,10 @@ Do not push. No golden or AGENTS.md changes needed for this one.
 
 ## Status: COMPLETE (2026-11-22)
 
-`2d3e5fc` landed `change_level_above_guard` (`src/game.rs:745-805`); full
+`2d3e5fc` landed `change_level_above_guard` (`src/game.rs:803-862`); full
 `cargo test` green, clippy `-D warnings` and `cargo fmt --check` clean. Note:
 the sketch above pre-dates the miner-parameter choreography - the current
 signature is `game_change_level(dir: Direction, miner: &mut Miner)`
-(`src/game.rs:441`, Above guard :448-454, `Direction` at :87), and the landed
+(`src/game.rs:504`, Above guard :510-518, `Direction` at :87), and the landed
 test locks with `.expect("GAME_STATE.miner lock poisoned")`, not `.unwrap()`
 (denied crate-wide).
