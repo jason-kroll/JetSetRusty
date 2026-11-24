@@ -50,8 +50,8 @@ enum Draw {
 }
 
 /// One guardian slot (C `ROBOT`). Field order kept for easy diffing against
-/// the C initializer tables.
-#[derive(Clone, Copy)]
+/// the C initializer tables. `Debug`/`PartialEq` exist for the in-file tests.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Robot {
     pos: i32,
     min: i32,
@@ -1365,4 +1365,175 @@ pub(crate) fn robots_draw_cheat() {
     let pos = i32::try_from(LIVES).expect("LIVES fits i32") + WIDTH - 24;
     video_draw_robot(pos, &ROBOT_GFX[43][0], 0x7);
     video_draw_robot(pos, &ROBOT_GFX[44][0], 0x5);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn walker(move_: Move) -> Robot {
+        Robot { move_, ..NOROBOT }
+    }
+
+    #[test]
+    fn left_walker_animates_then_steps_then_bounces() {
+        let mut r = walker(Move::Left);
+        r.pos = 128;
+        r.min = 64;
+        r.max = 192;
+        r.f_index = 3;
+        // f_index 3 -> 2 -> 1 -> 0 are animation frames; pos stays put.
+        for expected in [2, 1, 0] {
+            do_move_left(&mut r);
+            assert_eq!((r.pos, r.f_index), (128, expected));
+        }
+        // At f_index == 0 with room to walk: one tile left, cycle restarts.
+        do_move_left(&mut r);
+        assert_eq!((r.pos, r.f_index), (120, 3));
+        // At min with f_index == 0: bounce to Right, frame base += 4.
+        r.pos = r.min;
+        do_move_left(&mut r); // 3 -> 2
+        do_move_left(&mut r); // 2 -> 1
+        do_move_left(&mut r); // 1 -> 0
+        do_move_left(&mut r); // f_index 0 at min: bounce
+        assert_eq!(r.move_, Move::Right);
+        assert_eq!(r.f_index, 4);
+    }
+
+    #[test]
+    fn right_walker_mirrors_left() {
+        let mut r = walker(Move::Right);
+        r.pos = 128;
+        r.min = 64;
+        r.max = 192;
+        r.f_index = 4;
+        // f_index 4 -> 5 -> 6 -> 7 are animation frames; pos stays put.
+        for expected in [5, 6, 7] {
+            do_move_right(&mut r);
+            assert_eq!((r.pos, r.f_index), (128, expected));
+        }
+        // At f_index == 7 with room to walk: one tile right, cycle restarts.
+        do_move_right(&mut r);
+        assert_eq!((r.pos, r.f_index), (136, 4));
+        // At max with f_index == 7: bounce to Left, f_index &= 3.
+        r.pos = r.max;
+        do_move_right(&mut r); // 4 -> 5
+        do_move_right(&mut r); // 5 -> 6
+        do_move_right(&mut r); // 6 -> 7
+        do_move_right(&mut r); // f_index 7 at max: bounce
+        assert_eq!(r.move_, Move::Left);
+        assert_eq!(r.f_index, 3); // 7 & 3
+    }
+
+    #[test]
+    fn vertical_walkers_bounce_up_clamps_down_does_not() {
+        let mut r = walker(Move::Up);
+        r.pos = 5000;
+        r.min = 50;
+        r.speed = 4;
+        r.f_update = 1;
+        do_move_up(&mut r); // f_update flips to 0: frame not advanced
+        assert_eq!((r.f_update, r.f_index), (0, 0));
+        do_move_up(&mut r); // f_update 1: frame advanced, pos -= speed * WIDTH
+        assert_eq!(r.f_index, 1);
+        assert_eq!(r.pos, 5000 - 8 * WIDTH);
+        r.pos = r.min + WIDTH; // crossing min clamps AND reverses
+        do_move_up(&mut r);
+        assert_eq!(r.pos, r.min);
+        assert_eq!(r.move_, Move::Down);
+
+        let mut r = walker(Move::Down);
+        r.pos = 100;
+        r.max = 200;
+        r.speed = 2;
+        r.f_update = 1;
+        r.pos = r.max - 1; // C quirk: no clamp at max, only reversal
+        do_move_down(&mut r);
+        assert_eq!(r.pos, r.max - 1 + 2 * WIDTH);
+        assert_eq!(r.move_, Move::Up);
+    }
+
+    #[test]
+    fn static_sprites_alternate_two_frames_every_other_tick() {
+        let mut r = walker(Move::Static);
+        r.f_update = 1;
+        r.f_index = 2;
+        do_move_static(&mut r); // f_update 0: no flip
+        assert_eq!(r.f_index, 2);
+        do_move_static(&mut r); // f_update 1: XOR flip
+        assert_eq!(r.f_index, 3);
+        do_move_static(&mut r); // f_update 0: no flip
+        do_move_static(&mut r); // f_update 1: flip back
+        assert_eq!(r.f_index, 2);
+    }
+
+    #[test]
+    fn maria_frame_follows_willy_and_clock() {
+        let mut r = walker(Move::Maria);
+        r.step(
+            &Miner {
+                y: 90,
+                ..Default::default()
+            },
+            0,
+        ); // high, standing
+        assert_eq!(r.f_index, 3);
+        r.step(
+            &Miner {
+                y: 100,
+                ..Default::default()
+            },
+            0,
+        ); // mid, standing
+        assert_eq!(r.f_index, 2);
+        r.step(
+            &Miner {
+                y: 100,
+                air: 1,
+                ..Default::default()
+            },
+            0,
+        ); // airborne
+        assert_eq!(r.f_index, 0); // (0 & 2) >> 1
+        r.step(
+            &Miner {
+                y: 0,
+                air: 1,
+                ..Default::default()
+            },
+            2,
+        );
+        assert_eq!(r.f_index, 1); // (2 & 2) >> 1
+        r.step(
+            &Miner {
+                y: 0,
+                air: 1,
+                ..Default::default()
+            },
+            3,
+        );
+        assert_eq!(r.f_index, 1); // (3 & 2) >> 1
+    }
+
+    #[test]
+    fn step_dispatches_every_move_variant() {
+        // One robot per Move arm: step() must be a no-op for Nothing and
+        // must not panic on any variant. The arrow arms only do arithmetic
+        // from NOROBOT's zeroed fields (max never hits 44/244), so no audio
+        // side effect fires; every test here is pure parameters, parallel-safe.
+        for move_ in [
+            Move::Nothing,
+            Move::Left,
+            Move::Right,
+            Move::Up,
+            Move::Down,
+            Move::Static,
+            Move::ArrowLeft,
+            Move::ArrowRight,
+            Move::Maria,
+        ] {
+            let mut r = walker(move_);
+            r.step(&Miner::default(), 0);
+        }
+    }
 }
