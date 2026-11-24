@@ -343,7 +343,7 @@ fn robots_for_returns_the_table_row_verbatim() {
 ```
 
 (Verified: `ROBOT_START[0]` slot 2 is `Move::Down`, `src/robots.rs:570`; room
-33 slot 0 is `Move::Left`, `:597`; and `robots_init` (`:1329-1347`) does
+33 slot 0 is `Move::Left`, `src/robots.rs:898`; and `robots_init` (`:1329-1347`) does
 nothing besides the copy and the Master-Bedroom blank, so the equality
 holds.)
 
@@ -375,3 +375,25 @@ than the two `_inner` extractions, stop and split it into its own plan.
   (existing idiom), `7 & 3` style arithmetic, no new `as`.
 - Keep every new test parallel-safe: parameters only, no `GAME_STATE`.
 - `#[rustfmt::skip]` guards the gfx tables — `cargo fmt` is safe to run.
+
+## Status: COMPLETE (2026-11-24)
+
+- `7841ff1` Commit 1 — `robots_ticker` loads `clock_ticks` once per tick and
+  passes it into `Robot::step`/`do_move_maria`; Maria's handler is pure.
+- `e6aa1be` Commit 2 — `Robot` derives `Debug, PartialEq`; robots.rs gets its
+  first test module (walkers' animate/step/bounce, the up-clamps/down-does-
+  not quirk, static alternation, Maria vs Willy+clock, dispatch smoke).
+- `04c9f13` Commit 3 — `arrow_step_left/right` pure cores returning the
+  pre-wrap fire flag; wrappers keep pan-then-sfx; fire/wrap tests.
+- `496afb5` Commit 4 — `robots_for(level, maria_done)` extracted from
+  `robots_init`; Maria-blank and verbatim-row tests. The plan sketch's
+  `assert_ne!(robots[2]…)` was corrected: `ROBOT_START[35]` slot 2 is
+  NOROBOT, so the landed test asserts `blanked[2..] == original[2..]`.
+- `73bd9c1` Commit 5 — `video_draw_robot_inner`/`video_draw_sprite_inner`
+  in video.rs (the `video_draw_rope_seg_inner` pattern) + first video.rs
+  test module; `PixelFlags` gains `Debug`.
+
+Unit tests 56 -> 68; all 24 replay tests (73 scenarios incl. sweep-00..59)
+byte-identical throughout; fmt/clippy/test/build green after every commit.
+Reviewer verdict on the full diff: SOUND, no code defects; the one stale
+plan citation (`:597`) fixed to `:898` above.
