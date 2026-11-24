@@ -63,12 +63,48 @@ struct Robot {
     /// `None` for arrows and empty slots, where C stored a null pointer.
     gfx: Option<&'static [[u16; 16]; 8]>,
     ink: u8,
-    f_update: i32,
-    f_index: i32,
-    f_mask: i32,
+    anim: FrameAnim,
+}
+
+/// C's frame-animation triple (`fUpdate`/`fIndex`/`fMask`) in one place.
+/// `toggle` is a rate selector, not a bool: 0 animates every other tick
+/// (0^1=1 advances, 1^1=0 skips) while 2 animates every tick (2^1=3 and
+/// 3^1=2 are both nonzero) — the ROBOT_START table uses both inits.
+/// `index` stays wide: vertical walkers increment it without wrapping,
+/// and only its masked value is ever read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FrameAnim {
+    toggle: u8,
+    index: i32,
+    mask: u8,
+}
+
+impl FrameAnim {
+    /// C's `fUpdate ^= 1; if (fUpdate) advance` tick gate.
+    fn tick(&mut self) -> bool {
+        self.toggle ^= 1;
+        self.toggle != 0
+    }
+
+    /// C's `fIndex & fMask` — the gfx row to draw.
+    fn row(&self) -> usize {
+        usize::try_from(self.index & i32::from(self.mask)).expect("masked frame index")
+    }
 }
 
 impl Robot {
+    /// The arrows repurpose the walker fields (see the arrow handlers):
+    /// `max` counts a 256-column cycle, `min` is the derived pixel offset,
+    /// and `speed` holds the direction passed to video_draw_arrow. Reads go
+    /// through these so the repurposing stays named at the use sites.
+    fn arrow_column(&self) -> i32 {
+        self.max
+    }
+
+    fn arrow_pixel_offset(&self) -> i32 {
+        self.min
+    }
+
     fn step(&mut self, miner: &Miner, clock_ticks: i32) {
         match self.move_ {
             Move::Nothing => {}
@@ -103,9 +139,11 @@ const NOROBOT: Robot = Robot {
     speed: 0,
     gfx: None,
     ink: 0x0,
-    f_update: 0,
-    f_index: 0,
-    f_mask: 0b000,
+    anim: FrameAnim {
+        toggle: 0,
+        index: 0,
+        mask: 0b000,
+    },
 };
 
 #[rustfmt::skip]
@@ -565,9 +603,9 @@ static ROBOT_GFX: [[[u16; 16]; 8]; 45] = [
 #[rustfmt::skip]
 static ROBOT_START: [[Robot; 8]; 60] = [
     [
-        Robot { pos: pos(10, 48), min: pos(10, 8), max: pos(10, 104), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[36]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(29, 56), min: pos(19, 56), max: pos(29, 56), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[35]), ink: 0x4, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(7, 56), min: pos(7, 0), max: pos(7, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[27]), ink: 0x2, f_update: 2, f_index: 0, f_mask: 0b010 },
+        Robot { pos: pos(10, 48), min: pos(10, 8), max: pos(10, 104), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[36]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(29, 56), min: pos(19, 56), max: pos(29, 56), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[35]), ink: 0x4, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(7, 56), min: pos(7, 0), max: pos(7, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[27]), ink: 0x2, anim: FrameAnim { toggle: 2, index: 0, mask: 0b010 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -575,9 +613,9 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 0
     [
-        Robot { pos: pos(8, 80), min: pos(0, 80), max: pos(10, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(20, 80), min: pos(14, 80), max: pos(29, 80), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x3, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(12, 24), min: pos(12, 0), max: pos(12, 96), move_: Move::Down, draw: Draw::Robot, speed: 6, gfx: Some(&ROBOT_GFX[26]), ink: 0x4, f_update: 2, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(8, 80), min: pos(0, 80), max: pos(10, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(20, 80), min: pos(14, 80), max: pos(29, 80), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(12, 24), min: pos(12, 0), max: pos(12, 96), move_: Move::Down, draw: Draw::Robot, speed: 6, gfx: Some(&ROBOT_GFX[26]), ink: 0x4, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -585,9 +623,9 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 1
     [
-        Robot { pos: pos(16, 104), min: pos(0, 104), max: pos(30, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[24]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(14, 72), min: pos(14, 48), max: pos(14, 87), move_: Move::Up, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[27]), ink: 0x3, f_update: 2, f_index: 0, f_mask: 0b010 },
-        Robot { pos: pos(27, 24), min: pos(5, 24), max: pos(30, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[20]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b111 },
+        Robot { pos: pos(16, 104), min: pos(0, 104), max: pos(30, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[24]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(14, 72), min: pos(14, 48), max: pos(14, 87), move_: Move::Up, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[27]), ink: 0x3, anim: FrameAnim { toggle: 2, index: 0, mask: 0b010 } },
+        Robot { pos: pos(27, 24), min: pos(5, 24), max: pos(30, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[20]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -595,39 +633,39 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 2
     [
-        Robot { pos: pos(2, 32), min: pos(2, 32), max: pos(2, 88), move_: Move::Down, draw: Draw::Robot, speed: 5, gfx: Some(&ROBOT_GFX[37]), ink: 0x5, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(5, 50), min: pos(5, 16), max: pos(5, 80), move_: Move::Up, draw: Draw::Robot, speed: 6, gfx: Some(&ROBOT_GFX[37]), ink: 0x5, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(8, 64), min: pos(8, 19), max: pos(8, 88), move_: Move::Down, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[37]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(9, 104), min: pos(4, 104), max: pos(14, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b111 },
+        Robot { pos: pos(2, 32), min: pos(2, 32), max: pos(2, 88), move_: Move::Down, draw: Draw::Robot, speed: 5, gfx: Some(&ROBOT_GFX[37]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(5, 50), min: pos(5, 16), max: pos(5, 80), move_: Move::Up, draw: Draw::Robot, speed: 6, gfx: Some(&ROBOT_GFX[37]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(8, 64), min: pos(8, 19), max: pos(8, 88), move_: Move::Down, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[37]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(9, 104), min: pos(4, 104), max: pos(14, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 3
     [
-        Robot { pos: pos(18, 80), min: pos(14, 80), max: pos(29, 80), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x3, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(21, 88), min: pos(16, 88), max: pos(29, 88), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x4, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(8, 64), min: pos(5, 64), max: pos(29, 64), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(20, 40), min: pos(0, 40), max: pos(10, 40), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x5, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(15, 104), min: pos(10, 104), max: pos(30, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[10]), ink: 0x5, f_update: 0, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(18, 80), min: pos(14, 80), max: pos(29, 80), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(21, 88), min: pos(16, 88), max: pos(29, 88), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(8, 64), min: pos(5, 64), max: pos(29, 64), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(20, 40), min: pos(0, 40), max: pos(10, 40), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(15, 104), min: pos(10, 104), max: pos(30, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[10]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 4
     [
-        Robot { pos: pos(14, 64), min: pos(14, 40), max: pos(14, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[38]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(11, 80), min: pos(11, 44), max: pos(11, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[38]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(23, 80), min: pos(23, 44), max: pos(23, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[38]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(17, 48), min: pos(17, 48), max: pos(17, 96), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[38]), ink: 0x6, f_update: 2, f_index: 0, f_mask: 0b001 },
+        Robot { pos: pos(14, 64), min: pos(14, 40), max: pos(14, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[38]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(11, 80), min: pos(11, 44), max: pos(11, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[38]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(23, 80), min: pos(23, 44), max: pos(23, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[38]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(17, 48), min: pos(17, 48), max: pos(17, 96), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[38]), ink: 0x6, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 5
     [
-        Robot { pos: pos(2, 48), min: pos(2, 0), max: pos(2, 88), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[28]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b000 },
-        Robot { pos: pos(4, 48), min: pos(4, 0), max: pos(4, 88), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[29]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b000 },
-        Robot { pos: pos(3, 64), min: pos(3, 16), max: pos(3, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[30]), ink: 0x4, f_update: 2, f_index: 0, f_mask: 0b001 },
+        Robot { pos: pos(2, 48), min: pos(2, 0), max: pos(2, 88), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[28]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
+        Robot { pos: pos(4, 48), min: pos(4, 0), max: pos(4, 88), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[29]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
+        Robot { pos: pos(3, 64), min: pos(3, 16), max: pos(3, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[30]), ink: 0x4, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -635,9 +673,9 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 6
     [
-        Robot { pos: pos(16, 64), min: pos(12, 64), max: pos(18, 64), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[10]), ink: 0x5, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(5, 88), min: pos(0, 88), max: pos(11, 88), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x3, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(0, 82), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(16, 64), min: pos(12, 64), max: pos(18, 64), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[10]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(5, 88), min: pos(0, 88), max: pos(11, 88), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(0, 82), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -645,21 +683,21 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 7
     [
-        Robot { pos: pos(2, 80), min: pos(2, 64), max: pos(2, 112), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[37]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(5, 80), min: pos(5, 64), max: pos(5, 112), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[37]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(8, 80), min: pos(8, 64), max: pos(8, 112), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[37]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(6, 40), min: pos(0, 40), max: pos(10, 40), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x5, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(12, 32), min: pos(12, 0), max: pos(12, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[27]), ink: 0x2, f_update: 2, f_index: 0, f_mask: 0b010 },
-        Robot { pos: pos(27, 88), min: pos(16, 88), max: pos(29, 88), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x4, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(19, 24), min: pos(17, 24), max: pos(30, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[32]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(2, 80), min: pos(2, 64), max: pos(2, 112), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[37]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(5, 80), min: pos(5, 64), max: pos(5, 112), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[37]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(8, 80), min: pos(8, 64), max: pos(8, 112), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[37]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(6, 40), min: pos(0, 40), max: pos(10, 40), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(12, 32), min: pos(12, 0), max: pos(12, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[27]), ink: 0x2, anim: FrameAnim { toggle: 2, index: 0, mask: 0b010 } },
+        Robot { pos: pos(27, 88), min: pos(16, 88), max: pos(29, 88), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(19, 24), min: pos(17, 24), max: pos(30, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[32]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
         NOROBOT,
     ], // room 8
     [
-        Robot { pos: pos(30, 80), min: pos(30, 64), max: pos(30, 112), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[37]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(7, 72), min: pos(7, 64), max: pos(7, 104), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[17]), ink: 0x2, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(19, 40), min: pos(16, 40), max: pos(30, 40), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[5]), ink: 0x6, f_update: 0, f_index: 4, f_mask: 0b011 },
-        Robot { pos: pos(14, 48), min: pos(14, 0), max: pos(14, 56), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[25]), ink: 0x5, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(0, 34), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(30, 80), min: pos(30, 64), max: pos(30, 112), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[37]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(7, 72), min: pos(7, 64), max: pos(7, 104), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[17]), ink: 0x2, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(19, 40), min: pos(16, 40), max: pos(30, 40), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[5]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 4, mask: 0b011 } },
+        Robot { pos: pos(14, 48), min: pos(14, 0), max: pos(14, 56), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[25]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(0, 34), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -675,29 +713,29 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 10
     [
-        Robot { pos: pos(10, 48), min: 0, max: 0, move_: Move::Static, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[14]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(19, 24), min: pos(5, 24), max: pos(30, 24), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[20]), ink: 0x2, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(19, 80), min: pos(9, 80), max: pos(17, 80), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(0, 34), min: 28 * 8, max: 28, move_: Move::ArrowLeft, draw: Draw::Arrow, speed: 1, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
-        Robot { pos: pos(0, 11), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(10, 48), min: 0, max: 0, move_: Move::Static, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[14]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(19, 24), min: pos(5, 24), max: pos(30, 24), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[20]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(19, 80), min: pos(9, 80), max: pos(17, 80), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(0, 34), min: 28 * 8, max: 28, move_: Move::ArrowLeft, draw: Draw::Arrow, speed: 1, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
+        Robot { pos: pos(0, 11), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 11
     [
-        Robot { pos: pos(7, 40), min: pos(0, 40), max: pos(10, 40), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x5, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(8, 80), min: pos(0, 80), max: pos(19, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[32]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(24, 24), min: pos(5, 24), max: pos(30, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[20]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(0, 66), min: 28 * 8, max: 28, move_: Move::ArrowLeft, draw: Draw::Arrow, speed: 1, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(7, 40), min: pos(0, 40), max: pos(10, 40), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(8, 80), min: pos(0, 80), max: pos(19, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[32]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(24, 24), min: pos(5, 24), max: pos(30, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[20]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(0, 66), min: 28 * 8, max: 28, move_: Move::ArrowLeft, draw: Draw::Arrow, speed: 1, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 12
     [
-        Robot { pos: pos(12, 88), min: pos(12, 0), max: pos(12, 104), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[27]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b010 },
-        Robot { pos: pos(19, 56), min: pos(14, 56), max: pos(23, 56), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(20, 80), min: pos(19, 80), max: pos(30, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b111 },
+        Robot { pos: pos(12, 88), min: pos(12, 0), max: pos(12, 104), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[27]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b010 } },
+        Robot { pos: pos(19, 56), min: pos(14, 56), max: pos(23, 56), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(20, 80), min: pos(19, 80), max: pos(30, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -705,28 +743,28 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 13
     [
-        Robot { pos: pos(4, 48), min: pos(4, 48), max: pos(4, 96), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[39]), ink: 0x6, f_update: 2, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(12, 64), min: pos(12, 40), max: pos(12, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[39]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(5, 32), min: pos(0, 32), max: pos(9, 32), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(24, 8), min: pos(24, 0), max: pos(24, 16), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[13]), ink: 0x7, f_update: 2, f_index: 0, f_mask: 0b001 },
+        Robot { pos: pos(4, 48), min: pos(4, 48), max: pos(4, 96), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[39]), ink: 0x6, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
+        Robot { pos: pos(12, 64), min: pos(12, 40), max: pos(12, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[39]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(5, 32), min: pos(0, 32), max: pos(9, 32), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(24, 8), min: pos(24, 0), max: pos(24, 16), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[13]), ink: 0x7, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 14
     [
-        Robot { pos: pos(5, 48), min: pos(5, 48), max: pos(5, 96), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[38]), ink: 0x6, f_update: 2, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(11, 80), min: pos(11, 44), max: pos(11, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[38]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(19, 32), min: pos(19, 32), max: pos(19, 96), move_: Move::Down, draw: Draw::Robot, speed: 6, gfx: Some(&ROBOT_GFX[38]), ink: 0x5, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(25, 64), min: pos(25, 40), max: pos(25, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[38]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(6, 32), min: pos(0, 32), max: pos(9, 32), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(0, 50), min: 28 * 8, max: 28, move_: Move::ArrowLeft, draw: Draw::Arrow, speed: 1, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
-        Robot { pos: pos(0, 42), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(5, 48), min: pos(5, 48), max: pos(5, 96), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[38]), ink: 0x6, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
+        Robot { pos: pos(11, 80), min: pos(11, 44), max: pos(11, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[38]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(19, 32), min: pos(19, 32), max: pos(19, 96), move_: Move::Down, draw: Draw::Robot, speed: 6, gfx: Some(&ROBOT_GFX[38]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(25, 64), min: pos(25, 40), max: pos(25, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[38]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(6, 32), min: pos(0, 32), max: pos(9, 32), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(0, 50), min: 28 * 8, max: 28, move_: Move::ArrowLeft, draw: Draw::Arrow, speed: 1, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
+        Robot { pos: pos(0, 42), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
     ], // room 15
     [
-        Robot { pos: pos(8, 32), min: pos(0, 32), max: pos(9, 32), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(0, 66), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(8, 32), min: pos(0, 32), max: pos(9, 32), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(0, 66), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -735,17 +773,17 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 16
     [
-        Robot { pos: pos(5, 64), min: pos(5, 40), max: pos(5, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[38]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(11, 80), min: pos(11, 40), max: pos(11, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[38]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(19, 48), min: pos(19, 48), max: pos(19, 96), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[38]), ink: 0x6, f_update: 2, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(25, 32), min: pos(25, 32), max: pos(25, 96), move_: Move::Down, draw: Draw::Robot, speed: 6, gfx: Some(&ROBOT_GFX[38]), ink: 0x5, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(0, 66), min: 28 * 8, max: 28, move_: Move::ArrowLeft, draw: Draw::Arrow, speed: 1, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(5, 64), min: pos(5, 40), max: pos(5, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[38]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(11, 80), min: pos(11, 40), max: pos(11, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[38]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(19, 48), min: pos(19, 48), max: pos(19, 96), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[38]), ink: 0x6, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
+        Robot { pos: pos(25, 32), min: pos(25, 32), max: pos(25, 96), move_: Move::Down, draw: Draw::Robot, speed: 6, gfx: Some(&ROBOT_GFX[38]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(0, 66), min: 28 * 8, max: 28, move_: Move::ArrowLeft, draw: Draw::Arrow, speed: 1, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 17
     [
-        Robot { pos: pos(22, 104), min: pos(14, 104), max: pos(24, 104), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[24]), ink: 0x5, f_update: 0, f_index: 4, f_mask: 0b111 },
+        Robot { pos: pos(22, 104), min: pos(14, 104), max: pos(24, 104), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[24]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -755,29 +793,29 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 18
     [
-        Robot { pos: pos(8, 40), min: pos(4, 40), max: pos(20, 40), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x4, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(16, 40), min: pos(12, 40), max: pos(28, 40), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x6, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(11, 72), min: pos(9, 72), max: pos(20, 72), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x2, f_update: 0, f_index: 1, f_mask: 0b111 },
-        Robot { pos: pos(24, 72), min: pos(22, 72), max: pos(27, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x7, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(7, 104), min: pos(5, 104), max: pos(12, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x6, f_update: 0, f_index: 1, f_mask: 0b111 },
-        Robot { pos: pos(12, 104), min: pos(11, 104), max: pos(18, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x1, f_update: 0, f_index: 2, f_mask: 0b111 },
-        Robot { pos: pos(18, 104), min: pos(16, 104), max: pos(23, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x4, f_update: 0, f_index: 3, f_mask: 0b111 },
-        Robot { pos: pos(24, 104), min: pos(23, 104), max: pos(30, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b111 },
+        Robot { pos: pos(8, 40), min: pos(4, 40), max: pos(20, 40), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(16, 40), min: pos(12, 40), max: pos(28, 40), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(11, 72), min: pos(9, 72), max: pos(20, 72), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 1, mask: 0b111 } },
+        Robot { pos: pos(24, 72), min: pos(22, 72), max: pos(27, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x7, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(7, 104), min: pos(5, 104), max: pos(12, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 1, mask: 0b111 } },
+        Robot { pos: pos(12, 104), min: pos(11, 104), max: pos(18, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x1, anim: FrameAnim { toggle: 0, index: 2, mask: 0b111 } },
+        Robot { pos: pos(18, 104), min: pos(16, 104), max: pos(23, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 3, mask: 0b111 } },
+        Robot { pos: pos(24, 104), min: pos(23, 104), max: pos(30, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
     ], // room 19
     [
-        Robot { pos: pos(12, 16), min: pos(12, 16), max: pos(12, 48), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[40]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b000 },
-        Robot { pos: pos(5, 72), min: pos(5, 48), max: pos(5, 87), move_: Move::Up, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[27]), ink: 0x3, f_update: 2, f_index: 0, f_mask: 0b010 },
-        Robot { pos: pos(7, 56), min: pos(7, 48), max: pos(7, 96), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[27]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b010 },
-        Robot { pos: pos(11, 75), min: pos(11, 72), max: pos(11, 96), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[27]), ink: 0x6, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(24, 80), min: pos(14, 80), max: pos(29, 80), move_: Move::Right, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[33]), ink: 0x3, f_update: 0, f_index: 4, f_mask: 0b111 },
+        Robot { pos: pos(12, 16), min: pos(12, 16), max: pos(12, 48), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[40]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
+        Robot { pos: pos(5, 72), min: pos(5, 48), max: pos(5, 87), move_: Move::Up, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[27]), ink: 0x3, anim: FrameAnim { toggle: 2, index: 0, mask: 0b010 } },
+        Robot { pos: pos(7, 56), min: pos(7, 48), max: pos(7, 96), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[27]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b010 } },
+        Robot { pos: pos(11, 75), min: pos(11, 72), max: pos(11, 96), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[27]), ink: 0x6, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(24, 80), min: pos(14, 80), max: pos(29, 80), move_: Move::Right, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[33]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 20
     [
-        Robot { pos: pos(24, 88), min: pos(16, 88), max: pos(26, 88), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[24]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(14, 56), min: pos(14, 48), max: pos(14, 96), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[27]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b010 },
-        Robot { pos: pos(6, 72), min: pos(6, 48), max: pos(6, 87), move_: Move::Up, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[27]), ink: 0x3, f_update: 2, f_index: 0, f_mask: 0b010 },
+        Robot { pos: pos(24, 88), min: pos(16, 88), max: pos(26, 88), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[24]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(14, 56), min: pos(14, 48), max: pos(14, 96), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[27]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b010 } },
+        Robot { pos: pos(6, 72), min: pos(6, 48), max: pos(6, 87), move_: Move::Up, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[27]), ink: 0x3, anim: FrameAnim { toggle: 2, index: 0, mask: 0b010 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -785,48 +823,48 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 21
     [
-        Robot { pos: pos(4, 24), min: pos(0, 24), max: pos(11, 24), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[7]), ink: 0x3, f_update: 0, f_index: 4, f_mask: 0b011 },
-        Robot { pos: pos(16, 24), min: pos(13, 24), max: pos(21, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[35]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(22, 48), min: pos(12, 48), max: pos(24, 48), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[23]), ink: 0x7, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(4, 72), min: pos(2, 72), max: pos(6, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[25]), ink: 0x2, f_update: 0, f_index: 4, f_mask: 0b011 },
-        Robot { pos: pos(22, 96), min: pos(0, 96), max: pos(30, 96), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[10]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(11, 80), min: pos(9, 80), max: pos(17, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b111 },
+        Robot { pos: pos(4, 24), min: pos(0, 24), max: pos(11, 24), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[7]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 4, mask: 0b011 } },
+        Robot { pos: pos(16, 24), min: pos(13, 24), max: pos(21, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[35]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(22, 48), min: pos(12, 48), max: pos(24, 48), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[23]), ink: 0x7, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(4, 72), min: pos(2, 72), max: pos(6, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[25]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 4, mask: 0b011 } },
+        Robot { pos: pos(22, 96), min: pos(0, 96), max: pos(30, 96), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[10]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(11, 80), min: pos(9, 80), max: pos(17, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
     ], // room 22
     [
-        Robot { pos: pos(3, 32), min: pos(3, 8), max: pos(3, 104), move_: Move::Down, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[21]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(9, 96), min: pos(9, 0), max: pos(9, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[21]), ink: 0x6, f_update: 2, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(15, 64), min: pos(15, 0), max: pos(15, 104), move_: Move::Up, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[21]), ink: 0x4, f_update: 2, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(20, 32), min: pos(20, 8), max: pos(20, 104), move_: Move::Down, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[21]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b001 },
+        Robot { pos: pos(3, 32), min: pos(3, 8), max: pos(3, 104), move_: Move::Down, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[21]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(9, 96), min: pos(9, 0), max: pos(9, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[21]), ink: 0x6, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
+        Robot { pos: pos(15, 64), min: pos(15, 0), max: pos(15, 104), move_: Move::Up, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[21]), ink: 0x4, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
+        Robot { pos: pos(20, 32), min: pos(20, 8), max: pos(20, 104), move_: Move::Down, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[21]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 23
     [
-        Robot { pos: pos(9, 96), min: pos(9, 0), max: pos(9, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[21]), ink: 0x6, f_update: 2, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(14, 64), min: pos(14, 0), max: pos(14, 104), move_: Move::Up, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[21]), ink: 0x4, f_update: 2, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(20, 96), min: pos(20, 0), max: pos(20, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[21]), ink: 0x6, f_update: 2, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(27, 32), min: pos(27, 8), max: pos(27, 104), move_: Move::Down, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[21]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b001 },
+        Robot { pos: pos(9, 96), min: pos(9, 0), max: pos(9, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[21]), ink: 0x6, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
+        Robot { pos: pos(14, 64), min: pos(14, 0), max: pos(14, 104), move_: Move::Up, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[21]), ink: 0x4, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
+        Robot { pos: pos(20, 96), min: pos(20, 0), max: pos(20, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[21]), ink: 0x6, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
+        Robot { pos: pos(27, 32), min: pos(27, 8), max: pos(27, 104), move_: Move::Down, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[21]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 24
     [
-        Robot { pos: pos(16, 104), min: pos(0, 104), max: pos(24, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[34]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(4, 72), min: pos(0, 72), max: pos(5, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[31]), ink: 0x7, f_update: 0, f_index: 4, f_mask: 0b011 },
-        Robot { pos: pos(3, 48), min: pos(0, 48), max: pos(6, 48), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[34]), ink: 0x4, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(8, 24), min: pos(0, 24), max: pos(9, 24), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[31]), ink: 0x3, f_update: 0, f_index: 4, f_mask: 0b011 },
+        Robot { pos: pos(16, 104), min: pos(0, 104), max: pos(24, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[34]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(4, 72), min: pos(0, 72), max: pos(5, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[31]), ink: 0x7, anim: FrameAnim { toggle: 0, index: 4, mask: 0b011 } },
+        Robot { pos: pos(3, 48), min: pos(0, 48), max: pos(6, 48), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[34]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(8, 24), min: pos(0, 24), max: pos(9, 24), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[31]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 4, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 25
     [
-        Robot { pos: pos(3, 72), min: pos(3, 0), max: pos(3, 96), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[3]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(7, 88), min: pos(7, 0), max: pos(7, 104), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[27]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b010 },
+        Robot { pos: pos(3, 72), min: pos(3, 0), max: pos(3, 96), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[3]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(7, 88), min: pos(7, 0), max: pos(7, 104), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[27]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b010 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -835,17 +873,17 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 26
     [
-        Robot { pos: pos(25, 48), min: pos(25, 0), max: pos(25, 88), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[28]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b000 },
-        Robot { pos: pos(27, 48), min: pos(27, 0), max: pos(27, 88), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[29]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b000 },
-        Robot { pos: pos(26, 64), min: pos(26, 16), max: pos(26, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[30]), ink: 0x4, f_update: 2, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(12, 96), min: pos(0, 96), max: pos(15, 96), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(6, 64), min: pos(6, 56), max: pos(6, 80), move_: Move::Up, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[3]), ink: 0x4, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(17, 76), min: pos(17, 40), max: pos(17, 80), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[2]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(25, 48), min: pos(25, 0), max: pos(25, 88), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[28]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
+        Robot { pos: pos(27, 48), min: pos(27, 0), max: pos(27, 88), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[29]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
+        Robot { pos: pos(26, 64), min: pos(26, 16), max: pos(26, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[30]), ink: 0x4, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
+        Robot { pos: pos(12, 96), min: pos(0, 96), max: pos(15, 96), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(6, 64), min: pos(6, 56), max: pos(6, 80), move_: Move::Up, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[3]), ink: 0x4, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(17, 76), min: pos(17, 40), max: pos(17, 80), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[2]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
     ], // room 27
     [
-        Robot { pos: pos(25, 96), min: pos(24, 96), max: pos(30, 96), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x6, f_update: 0, f_index: 4, f_mask: 0b111 },
+        Robot { pos: pos(25, 96), min: pos(24, 96), max: pos(30, 96), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -855,27 +893,27 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 28
     [
-        Robot { pos: pos(8, 32), min: pos(8, 0), max: pos(8, 88), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[41]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(11, 16), min: pos(11, 0), max: pos(11, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[41]), ink: 0x3, f_update: 2, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(14, 72), min: pos(14, 0), max: pos(14, 96), move_: Move::Down, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[42]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b000 },
-        Robot { pos: pos(17, 64), min: pos(17, 8), max: pos(17, 104), move_: Move::Up, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[41]), ink: 0x2, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(20, 32), min: pos(20, 0), max: pos(20, 80), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[41]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(23, 16), min: pos(23, 0), max: pos(23, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[41]), ink: 0x3, f_update: 2, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(28, 72), min: pos(28, 0), max: pos(28, 96), move_: Move::Down, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[41]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(8, 32), min: pos(8, 0), max: pos(8, 88), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[41]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(11, 16), min: pos(11, 0), max: pos(11, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[41]), ink: 0x3, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
+        Robot { pos: pos(14, 72), min: pos(14, 0), max: pos(14, 96), move_: Move::Down, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[42]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
+        Robot { pos: pos(17, 64), min: pos(17, 8), max: pos(17, 104), move_: Move::Up, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[41]), ink: 0x2, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(20, 32), min: pos(20, 0), max: pos(20, 80), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[41]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(23, 16), min: pos(23, 0), max: pos(23, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[41]), ink: 0x3, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
+        Robot { pos: pos(28, 72), min: pos(28, 0), max: pos(28, 96), move_: Move::Down, draw: Draw::Robot, speed: 3, gfx: Some(&ROBOT_GFX[41]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
     ], // room 29
     [
-        Robot { pos: pos(10, 64), min: pos(10, 56), max: pos(10, 80), move_: Move::Up, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[4]), ink: 0x4, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(13, 48), min: pos(13, 40), max: pos(13, 80), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[2]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(16, 76), min: pos(16, 40), max: pos(16, 80), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[1]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(22, 80), min: pos(19, 80), max: pos(30, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b111 },
+        Robot { pos: pos(10, 64), min: pos(10, 56), max: pos(10, 80), move_: Move::Up, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[4]), ink: 0x4, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(13, 48), min: pos(13, 40), max: pos(13, 80), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[2]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(16, 76), min: pos(16, 40), max: pos(16, 80), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[1]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(22, 80), min: pos(19, 80), max: pos(30, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 30
     [
-        Robot { pos: pos(12, 104), min: pos(5, 104), max: pos(12, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x6, f_update: 0, f_index: 1, f_mask: 0b111 },
+        Robot { pos: pos(12, 104), min: pos(5, 104), max: pos(12, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 1, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -885,7 +923,7 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 31
     [
-        Robot { pos: pos(4, 48), min: pos(2, 48), max: pos(7, 48), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[7]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(4, 48), min: pos(2, 48), max: pos(7, 48), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[7]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -895,8 +933,8 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 32
     [
-        Robot { pos: pos(16, 24), min: pos(0, 24), max: pos(27, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[25]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(28, 104), min: 0, max: 0, move_: Move::Static, draw: Draw::Toilet, speed: 0, gfx: Some(&ROBOT_GFX[0]), ink: 0xf, f_update: 2, f_index: 0, f_mask: 0b001 },
+        Robot { pos: pos(16, 24), min: pos(0, 24), max: pos(27, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[25]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(28, 104), min: 0, max: 0, move_: Move::Static, draw: Draw::Toilet, speed: 0, gfx: Some(&ROBOT_GFX[0]), ink: 0xf, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -905,9 +943,9 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 33
     [
-        Robot { pos: pos(6, 32), min: pos(6, 16), max: pos(6, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[6]), ink: 0x7, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(12, 16), min: pos(12, 16), max: pos(12, 48), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[40]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b000 },
-        Robot { pos: pos(16, 104), min: pos(10, 104), max: pos(30, 104), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[9]), ink: 0x5, f_update: 0, f_index: 4, f_mask: 0b011 },
+        Robot { pos: pos(6, 32), min: pos(6, 16), max: pos(6, 104), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[6]), ink: 0x7, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(12, 16), min: pos(12, 16), max: pos(12, 48), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[40]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
+        Robot { pos: pos(16, 104), min: pos(10, 104), max: pos(30, 104), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[9]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 4, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -915,8 +953,8 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 34
     [
-        Robot { pos: pos(14, 88), min: 0, max: 0, move_: Move::Maria, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[43]), ink: 0x7, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(14, 88), min: 0, max: 0, move_: Move::Maria, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[44]), ink: 0x5, f_update: 0, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(14, 88), min: 0, max: 0, move_: Move::Maria, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[43]), ink: 0x7, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(14, 88), min: 0, max: 0, move_: Move::Maria, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[44]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -925,9 +963,9 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 35
     [
-        Robot { pos: pos(2, 16), min: pos(0, 16), max: pos(10, 16), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(7, 48), min: pos(7, 40), max: pos(7, 80), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[1]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(0, 73), min: 28 * 8, max: 28, move_: Move::ArrowLeft, draw: Draw::Arrow, speed: 1, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(2, 16), min: pos(0, 16), max: pos(10, 16), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(7, 48), min: pos(7, 40), max: pos(7, 80), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[1]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(0, 73), min: 28 * 8, max: 28, move_: Move::ArrowLeft, draw: Draw::Arrow, speed: 1, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -935,9 +973,9 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 36
     [
-        Robot { pos: pos(20, 32), min: pos(20, 0), max: pos(20, 96), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[4]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(9, 72), min: pos(9, 64), max: pos(9, 104), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[17]), ink: 0x2, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(0, 66), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(20, 32), min: pos(20, 0), max: pos(20, 96), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[4]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(9, 72), min: pos(9, 64), max: pos(9, 104), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[17]), ink: 0x2, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(0, 66), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -945,17 +983,17 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 37
     [
-        Robot { pos: pos(4, 48), min: pos(4, 0), max: pos(4, 88), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[28]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b000 },
-        Robot { pos: pos(6, 48), min: pos(6, 0), max: pos(6, 88), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[29]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b000 },
-        Robot { pos: pos(5, 64), min: pos(5, 16), max: pos(5, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[30]), ink: 0x4, f_update: 2, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(22, 80), min: pos(8, 80), max: pos(24, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b111 },
+        Robot { pos: pos(4, 48), min: pos(4, 0), max: pos(4, 88), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[28]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
+        Robot { pos: pos(6, 48), min: pos(6, 0), max: pos(6, 88), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[29]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
+        Robot { pos: pos(5, 64), min: pos(5, 16), max: pos(5, 104), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[30]), ink: 0x4, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
+        Robot { pos: pos(22, 80), min: pos(8, 80), max: pos(24, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 38
     [
-        Robot { pos: pos(8, 24), min: pos(5, 24), max: pos(30, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[20]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b111 },
+        Robot { pos: pos(8, 24), min: pos(5, 24), max: pos(30, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[20]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -965,8 +1003,8 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 39
     [
-        Robot { pos: pos(18, 72), min: pos(18, 64), max: pos(18, 104), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[17]), ink: 0x2, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(10, 96), min: pos(10, 56), max: pos(10, 96), move_: Move::Up, draw: Draw::Robot, speed: 5, gfx: Some(&ROBOT_GFX[37]), ink: 0x6, f_update: 2, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(18, 72), min: pos(18, 64), max: pos(18, 104), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[17]), ink: 0x2, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(10, 96), min: pos(10, 56), max: pos(10, 96), move_: Move::Up, draw: Draw::Robot, speed: 5, gfx: Some(&ROBOT_GFX[37]), ink: 0x6, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -975,19 +1013,19 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 40
     [
-        Robot { pos: pos(4, 66), min: pos(4, 56), max: pos(4, 88), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[11]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(6, 70), min: pos(6, 56), max: pos(6, 88), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[11]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(8, 74), min: pos(8, 56), max: pos(8, 88), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[11]), ink: 0x1, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(10, 78), min: pos(10, 56), max: pos(10, 88), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[11]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(12, 82), min: pos(12, 56), max: pos(12, 88), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[11]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(14, 86), min: pos(14, 56), max: pos(14, 88), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[12]), ink: 0x5, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(0, 41), min: 28 * 8, max: 28, move_: Move::ArrowLeft, draw: Draw::Arrow, speed: 1, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
-        Robot { pos: pos(0, 73), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(4, 66), min: pos(4, 56), max: pos(4, 88), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[11]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(6, 70), min: pos(6, 56), max: pos(6, 88), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[11]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(8, 74), min: pos(8, 56), max: pos(8, 88), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[11]), ink: 0x1, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(10, 78), min: pos(10, 56), max: pos(10, 88), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[11]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(12, 82), min: pos(12, 56), max: pos(12, 88), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[11]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(14, 86), min: pos(14, 56), max: pos(14, 88), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[12]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(0, 41), min: 28 * 8, max: 28, move_: Move::ArrowLeft, draw: Draw::Arrow, speed: 1, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
+        Robot { pos: pos(0, 73), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
     ], // room 41
     [
-        Robot { pos: pos(4, 72), min: pos(0, 72), max: pos(5, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[31]), ink: 0x7, f_update: 0, f_index: 4, f_mask: 0b011 },
-        Robot { pos: pos(16, 64), min: pos(12, 64), max: pos(18, 64), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[9]), ink: 0x5, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(0, 97), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(4, 72), min: pos(0, 72), max: pos(5, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[31]), ink: 0x7, anim: FrameAnim { toggle: 0, index: 4, mask: 0b011 } },
+        Robot { pos: pos(16, 64), min: pos(12, 64), max: pos(18, 64), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[9]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(0, 97), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -995,8 +1033,8 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 42
     [
-        Robot { pos: pos(20, 88), min: pos(17, 88), max: pos(30, 88), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[7]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(24, 40), min: pos(16, 40), max: pos(30, 40), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[5]), ink: 0x6, f_update: 0, f_index: 4, f_mask: 0b011 },
+        Robot { pos: pos(20, 88), min: pos(17, 88), max: pos(30, 88), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[7]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(24, 40), min: pos(16, 40), max: pos(30, 40), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[5]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 4, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1005,7 +1043,7 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 43
     [
-        Robot { pos: pos(20, 24), min: pos(20, 0), max: pos(20, 64), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[16]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(20, 24), min: pos(20, 0), max: pos(20, 64), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[16]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1015,9 +1053,9 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 44
     [
-        Robot { pos: pos(16, 88), min: pos(12, 88), max: pos(29, 88), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(18, 24), min: pos(18, 0), max: pos(18, 64), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[17]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(22, 64), min: pos(21, 64), max: pos(30, 64), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[8]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(16, 88), min: pos(12, 88), max: pos(29, 88), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(18, 24), min: pos(18, 0), max: pos(18, 64), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[17]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(22, 64), min: pos(21, 64), max: pos(30, 64), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[8]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1025,38 +1063,38 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 45
     [
-        Robot { pos: pos(4, 32), min: pos(4, 0), max: pos(4, 64), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[6]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(13, 56), min: pos(13, 48), max: pos(13, 96), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[27]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b010 },
-        Robot { pos: pos(19, 72), min: pos(15, 72), max: pos(23, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[24]), ink: 0x2, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(25, 72), min: pos(25, 32), max: pos(25, 80), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[22]), ink: 0x3, f_update: 2, f_index: 0, f_mask: 0b001 },
+        Robot { pos: pos(4, 32), min: pos(4, 0), max: pos(4, 64), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[6]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(13, 56), min: pos(13, 48), max: pos(13, 96), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[27]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b010 } },
+        Robot { pos: pos(19, 72), min: pos(15, 72), max: pos(23, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[24]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(25, 72), min: pos(25, 32), max: pos(25, 80), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[22]), ink: 0x3, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 46
     [
-        Robot { pos: pos(5, 16), min: pos(0, 16), max: pos(10, 16), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(20, 24), min: pos(18, 24), max: pos(22, 24), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[35]), ink: 0x4, f_update: 0, f_index: 4, f_mask: 0b011 },
-        Robot { pos: pos(16, 24), min: pos(16, 0), max: pos(16, 64), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[17]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(22, 96), min: pos(22, 56), max: pos(22, 96), move_: Move::Up, draw: Draw::Robot, speed: 5, gfx: Some(&ROBOT_GFX[37]), ink: 0x6, f_update: 2, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(5, 16), min: pos(0, 16), max: pos(10, 16), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(20, 24), min: pos(18, 24), max: pos(22, 24), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[35]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 4, mask: 0b011 } },
+        Robot { pos: pos(16, 24), min: pos(16, 0), max: pos(16, 64), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[17]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(22, 96), min: pos(22, 56), max: pos(22, 96), move_: Move::Up, draw: Draw::Robot, speed: 5, gfx: Some(&ROBOT_GFX[37]), ink: 0x6, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 47
     [
-        Robot { pos: pos(16, 104), min: pos(7, 104), max: pos(22, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(25, 24), min: pos(0, 24), max: pos(27, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(9, 48), min: pos(4, 48), max: pos(27, 48), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x6, f_update: 0, f_index: 4, f_mask: 0b111 },
-        Robot { pos: pos(19, 72), min: pos(2, 72), max: pos(27, 72), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b111 },
+        Robot { pos: pos(16, 104), min: pos(7, 104), max: pos(22, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(25, 24), min: pos(0, 24), max: pos(27, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(9, 48), min: pos(4, 48), max: pos(27, 48), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 4, mask: 0b111 } },
+        Robot { pos: pos(19, 72), min: pos(2, 72), max: pos(27, 72), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[18]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
         NOROBOT,
     ], // room 48
     [
-        Robot { pos: pos(17, 72), min: pos(11, 72), max: pos(18, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[32]), ink: 0x3, f_update: 0, f_index: 4, f_mask: 0b011 },
-        Robot { pos: pos(11, 56), min: pos(9, 56), max: pos(30, 56), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b111 },
+        Robot { pos: pos(17, 72), min: pos(11, 72), max: pos(18, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[32]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 4, mask: 0b011 } },
+        Robot { pos: pos(11, 56), min: pos(9, 56), max: pos(30, 56), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1065,9 +1103,9 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 49
     [
-        Robot { pos: pos(16, 104), min: pos(7, 104), max: pos(22, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(9, 72), min: pos(7, 72), max: pos(20, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[9]), ink: 0x6, f_update: 0, f_index: 4, f_mask: 0b011 },
-        Robot { pos: pos(20, 48), min: pos(7, 48), max: pos(17, 48), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[5]), ink: 0x4, f_update: 0, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(16, 104), min: pos(7, 104), max: pos(22, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(9, 72), min: pos(7, 72), max: pos(20, 72), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[9]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 4, mask: 0b011 } },
+        Robot { pos: pos(20, 48), min: pos(7, 48), max: pos(17, 48), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[5]), ink: 0x4, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1075,9 +1113,9 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 50
     [
-        Robot { pos: pos(22, 104), min: pos(10, 104), max: pos(30, 104), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[10]), ink: 0x5, f_update: 0, f_index: 4, f_mask: 0b011 },
-        Robot { pos: pos(16, 48), min: pos(12, 48), max: pos(24, 48), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[23]), ink: 0x7, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(3, 24), min: pos(3, 0), max: pos(3, 64), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[17]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(22, 104), min: pos(10, 104), max: pos(30, 104), move_: Move::Right, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[10]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 4, mask: 0b011 } },
+        Robot { pos: pos(16, 48), min: pos(12, 48), max: pos(24, 48), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[23]), ink: 0x7, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(3, 24), min: pos(3, 0), max: pos(3, 64), move_: Move::Down, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[17]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1095,9 +1133,9 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 52
     [
-        Robot { pos: pos(14, 32), min: pos(14, 0), max: pos(14, 96), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[3]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(4, 48), min: 0, max: 0, move_: Move::Static, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[14]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b001 },
-        Robot { pos: pos(9, 80), min: pos(0, 80), max: pos(10, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x2, f_update: 0, f_index: 0, f_mask: 0b111 },
+        Robot { pos: pos(14, 32), min: pos(14, 0), max: pos(14, 96), move_: Move::Down, draw: Draw::Robot, speed: 4, gfx: Some(&ROBOT_GFX[3]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(4, 48), min: 0, max: 0, move_: Move::Static, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[14]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b001 } },
+        Robot { pos: pos(9, 80), min: pos(0, 80), max: pos(10, 80), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x2, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1105,8 +1143,8 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 53
     [
-        Robot { pos: pos(11, 32), min: pos(11, 0), max: pos(11, 64), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[6]), ink: 0x5, f_update: 2, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(14, 24), min: pos(14, 0), max: pos(14, 80), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[22]), ink: 0x2, f_update: 2, f_index: 0, f_mask: 0b001 },
+        Robot { pos: pos(11, 32), min: pos(11, 0), max: pos(11, 64), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[6]), ink: 0x5, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
+        Robot { pos: pos(14, 24), min: pos(14, 0), max: pos(14, 80), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[22]), ink: 0x2, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1115,9 +1153,9 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 54
     [
-        Robot { pos: pos(19, 104), min: pos(7, 104), max: pos(22, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(20, 88), min: pos(12, 88), max: pos(29, 88), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(0, 42), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(19, 104), min: pos(7, 104), max: pos(22, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(20, 88), min: pos(12, 88), max: pos(29, 88), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[33]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(0, 42), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1125,8 +1163,8 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 55
     [
-        Robot { pos: pos(11, 50), min: pos(11, 16), max: pos(11, 80), move_: Move::Up, draw: Draw::Robot, speed: 6, gfx: Some(&ROBOT_GFX[37]), ink: 0x5, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(14, 24), min: pos(14, 0), max: pos(14, 80), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[22]), ink: 0x2, f_update: 2, f_index: 0, f_mask: 0b001 },
+        Robot { pos: pos(11, 50), min: pos(11, 16), max: pos(11, 80), move_: Move::Up, draw: Draw::Robot, speed: 6, gfx: Some(&ROBOT_GFX[37]), ink: 0x5, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(14, 24), min: pos(14, 0), max: pos(14, 80), move_: Move::Down, draw: Draw::Robot, speed: 1, gfx: Some(&ROBOT_GFX[22]), ink: 0x2, anim: FrameAnim { toggle: 2, index: 0, mask: 0b001 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1135,7 +1173,7 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 56
     [
-        Robot { pos: pos(0, 42), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, f_update: 0, f_index: 0, f_mask: 0b000 },
+        Robot { pos: pos(0, 42), min: 208 * 8, max: 208, move_: Move::ArrowRight, draw: Draw::Arrow, speed: 0, gfx: None, ink: 0x0, anim: FrameAnim { toggle: 0, index: 0, mask: 0b000 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1145,8 +1183,8 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 57
     [
-        Robot { pos: pos(8, 104), min: pos(4, 104), max: pos(14, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b111 },
-        Robot { pos: pos(21, 72), min: pos(21, 64), max: pos(21, 104), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[16]), ink: 0x2, f_update: 2, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(8, 104), min: pos(4, 104), max: pos(14, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[19]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b111 } },
+        Robot { pos: pos(21, 72), min: pos(21, 64), max: pos(21, 104), move_: Move::Up, draw: Draw::Robot, speed: 2, gfx: Some(&ROBOT_GFX[16]), ink: 0x2, anim: FrameAnim { toggle: 2, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1155,8 +1193,8 @@ static ROBOT_START: [[Robot; 8]; 60] = [
         NOROBOT,
     ], // room 58
     [
-        Robot { pos: pos(23, 24), min: pos(23, 24), max: pos(30, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[35]), ink: 0x6, f_update: 0, f_index: 0, f_mask: 0b011 },
-        Robot { pos: pos(20, 104), min: pos(17, 104), max: pos(30, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[7]), ink: 0x3, f_update: 0, f_index: 0, f_mask: 0b011 },
+        Robot { pos: pos(23, 24), min: pos(23, 24), max: pos(30, 24), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[35]), ink: 0x6, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
+        Robot { pos: pos(20, 104), min: pos(17, 104), max: pos(30, 104), move_: Move::Left, draw: Draw::Robot, speed: 0, gfx: Some(&ROBOT_GFX[7]), ink: 0x3, anim: FrameAnim { toggle: 0, index: 0, mask: 0b011 } },
         NOROBOT,
         NOROBOT,
         NOROBOT,
@@ -1179,33 +1217,32 @@ thread_local! {
 // min and max by swapping their own move_ variant.
 
 fn do_move_left(robot: &mut Robot) {
-    if robot.f_index > 0 {
-        robot.f_index -= 1;
+    if robot.anim.index > 0 {
+        robot.anim.index -= 1;
     } else if robot.pos > robot.min {
         robot.pos -= 8;
-        robot.f_index = 3;
+        robot.anim.index = 3;
     } else {
         robot.move_ = Move::Right;
-        robot.f_index += 4;
+        robot.anim.index += 4;
     }
 }
 
 fn do_move_right(robot: &mut Robot) {
-    if robot.f_index < 7 {
-        robot.f_index += 1;
+    if robot.anim.index < 7 {
+        robot.anim.index += 1;
     } else if robot.pos < robot.max {
         robot.pos += 8;
-        robot.f_index = 4;
+        robot.anim.index = 4;
     } else {
         robot.move_ = Move::Left;
-        robot.f_index &= 3;
+        robot.anim.index &= 3;
     }
 }
 
 fn do_move_up(robot: &mut Robot) {
-    robot.f_update ^= 1;
-    if robot.f_update != 0 {
-        robot.f_index += 1;
+    if robot.anim.tick() {
+        robot.anim.index += 1;
     }
 
     robot.pos -= robot.speed * WIDTH;
@@ -1216,9 +1253,8 @@ fn do_move_up(robot: &mut Robot) {
 }
 
 fn do_move_down(robot: &mut Robot) {
-    robot.f_update ^= 1;
-    if robot.f_update != 0 {
-        robot.f_index += 1;
+    if robot.anim.tick() {
+        robot.anim.index += 1;
     }
 
     robot.pos += robot.speed * WIDTH;
@@ -1231,9 +1267,8 @@ fn do_move_down(robot: &mut Robot) {
 fn do_move_static(robot: &mut Robot) {
     // all static sprites only alternate between 2 frames
     // i.e. 0 & 1 or 2 & 3
-    robot.f_update ^= 1;
-    if robot.f_update != 0 {
-        robot.f_index ^= 1;
+    if robot.anim.tick() {
+        robot.anim.index ^= 1;
     }
 }
 
@@ -1282,11 +1317,11 @@ fn do_move_maria(robot: &mut Robot, miner: &Miner, clock_ticks: i32) {
     // Maria reacts to Willy's position and the music clock, both passed in
     // by the caller.
     if miner.y < 96 && miner.air == 0 {
-        robot.f_index = 3;
+        robot.anim.index = 3;
     } else if miner.y < 104 && miner.air == 0 {
-        robot.f_index = 2;
+        robot.anim.index = 2;
     } else {
-        robot.f_index = (clock_ticks & 2) >> 1;
+        robot.anim.index = (clock_ticks & 2) >> 1;
     }
 }
 
@@ -1295,26 +1330,17 @@ fn do_move_maria(robot: &mut Robot, miner: &Miner, clock_ticks: i32) {
 fn do_draw_robot(robot: &Robot) {
     // C would dereference a null gfx here; a data-table bug, so fail loudly.
     let gfx = robot.gfx.expect("do_draw_robot: robot has no gfx");
-    video_draw_robot(
-        robot.pos,
-        &gfx[usize::try_from(robot.f_index & robot.f_mask).expect("masked frame index")],
-        robot.ink,
-    );
+    video_draw_robot(robot.pos, &gfx[robot.anim.row()], robot.ink);
 }
 
 fn do_draw_toilet(robot: &Robot) {
     let gfx = robot.gfx.expect("do_draw_toilet: robot has no gfx");
-    video_draw_sprite(
-        robot.pos,
-        &gfx[usize::try_from(robot.f_index & robot.f_mask).expect("masked frame index")],
-        0x0,
-        0x7,
-    );
+    video_draw_sprite(robot.pos, &gfx[robot.anim.row()], 0x0, 0x7);
 }
 
 fn do_draw_arrow(robot: &Robot) {
-    if robot.max < 32 {
-        video_draw_arrow(robot.pos + robot.min, robot.speed);
+    if robot.arrow_column() < 32 {
+        video_draw_arrow(robot.pos + robot.arrow_pixel_offset(), robot.speed);
     }
 }
 
@@ -1362,10 +1388,11 @@ pub(crate) fn robots_init() {
 pub(crate) fn robots_flush() {
     // The Bathroom's toilet (slot 1) switches to its running frames (2 & 3).
     ROBOT_THIS.with(|robots| {
-        let robots = &mut robots.borrow_mut()[1];
-        robots.f_mask = 0b011;
-        robots.f_index = 2;
-        robots.f_update = 0; // slow down the animation
+        robots.borrow_mut()[1].anim = FrameAnim {
+            toggle: 0, // slow down the animation
+            index: 2,
+            mask: 0b011,
+        };
     });
 }
 
@@ -1390,15 +1417,15 @@ mod tests {
         r.pos = 128;
         r.min = 64;
         r.max = 192;
-        r.f_index = 3;
+        r.anim.index = 3;
         // f_index 3 -> 2 -> 1 -> 0 are animation frames; pos stays put.
         for expected in [2, 1, 0] {
             do_move_left(&mut r);
-            assert_eq!((r.pos, r.f_index), (128, expected));
+            assert_eq!((r.pos, r.anim.index), (128, expected));
         }
         // At f_index == 0 with room to walk: one tile left, cycle restarts.
         do_move_left(&mut r);
-        assert_eq!((r.pos, r.f_index), (120, 3));
+        assert_eq!((r.pos, r.anim.index), (120, 3));
         // At min with f_index == 0: bounce to Right, frame base += 4.
         r.pos = r.min;
         do_move_left(&mut r); // 3 -> 2
@@ -1406,7 +1433,7 @@ mod tests {
         do_move_left(&mut r); // 1 -> 0
         do_move_left(&mut r); // f_index 0 at min: bounce
         assert_eq!(r.move_, Move::Right);
-        assert_eq!(r.f_index, 4);
+        assert_eq!(r.anim.index, 4);
     }
 
     #[test]
@@ -1415,15 +1442,15 @@ mod tests {
         r.pos = 128;
         r.min = 64;
         r.max = 192;
-        r.f_index = 4;
+        r.anim.index = 4;
         // f_index 4 -> 5 -> 6 -> 7 are animation frames; pos stays put.
         for expected in [5, 6, 7] {
             do_move_right(&mut r);
-            assert_eq!((r.pos, r.f_index), (128, expected));
+            assert_eq!((r.pos, r.anim.index), (128, expected));
         }
         // At f_index == 7 with room to walk: one tile right, cycle restarts.
         do_move_right(&mut r);
-        assert_eq!((r.pos, r.f_index), (136, 4));
+        assert_eq!((r.pos, r.anim.index), (136, 4));
         // At max with f_index == 7: bounce to Left, f_index &= 3.
         r.pos = r.max;
         do_move_right(&mut r); // 4 -> 5
@@ -1431,7 +1458,7 @@ mod tests {
         do_move_right(&mut r); // 6 -> 7
         do_move_right(&mut r); // f_index 7 at max: bounce
         assert_eq!(r.move_, Move::Left);
-        assert_eq!(r.f_index, 3); // 7 & 3
+        assert_eq!(r.anim.index, 3); // 7 & 3
     }
 
     #[test]
@@ -1440,11 +1467,11 @@ mod tests {
         r.pos = 5000;
         r.min = 50;
         r.speed = 4;
-        r.f_update = 1;
+        r.anim.toggle = 1;
         do_move_up(&mut r); // f_update flips to 0: frame not advanced
-        assert_eq!((r.f_update, r.f_index), (0, 0));
+        assert_eq!((r.anim.toggle, r.anim.index), (0, 0));
         do_move_up(&mut r); // f_update 1: frame advanced, pos -= speed * WIDTH
-        assert_eq!(r.f_index, 1);
+        assert_eq!(r.anim.index, 1);
         assert_eq!(r.pos, 5000 - 8 * WIDTH);
         r.pos = r.min + WIDTH; // crossing min clamps AND reverses
         do_move_up(&mut r);
@@ -1455,7 +1482,7 @@ mod tests {
         r.pos = 100;
         r.max = 200;
         r.speed = 2;
-        r.f_update = 1;
+        r.anim.toggle = 1;
         r.pos = r.max - 1; // C quirk: no clamp at max, only reversal
         do_move_down(&mut r);
         assert_eq!(r.pos, r.max - 1 + 2 * WIDTH);
@@ -1465,15 +1492,15 @@ mod tests {
     #[test]
     fn static_sprites_alternate_two_frames_every_other_tick() {
         let mut r = walker(Move::Static);
-        r.f_update = 1;
-        r.f_index = 2;
+        r.anim.toggle = 1;
+        r.anim.index = 2;
         do_move_static(&mut r); // f_update 0: no flip
-        assert_eq!(r.f_index, 2);
+        assert_eq!(r.anim.index, 2);
         do_move_static(&mut r); // f_update 1: XOR flip
-        assert_eq!(r.f_index, 3);
+        assert_eq!(r.anim.index, 3);
         do_move_static(&mut r); // f_update 0: no flip
         do_move_static(&mut r); // f_update 1: flip back
-        assert_eq!(r.f_index, 2);
+        assert_eq!(r.anim.index, 2);
     }
 
     #[test]
@@ -1486,7 +1513,7 @@ mod tests {
             },
             0,
         ); // high, standing
-        assert_eq!(r.f_index, 3);
+        assert_eq!(r.anim.index, 3);
         r.step(
             &Miner {
                 y: 100,
@@ -1494,7 +1521,7 @@ mod tests {
             },
             0,
         ); // mid, standing
-        assert_eq!(r.f_index, 2);
+        assert_eq!(r.anim.index, 2);
         r.step(
             &Miner {
                 y: 100,
@@ -1503,7 +1530,7 @@ mod tests {
             },
             0,
         ); // airborne
-        assert_eq!(r.f_index, 0); // (0 & 2) >> 1
+        assert_eq!(r.anim.index, 0); // (0 & 2) >> 1
         r.step(
             &Miner {
                 y: 0,
@@ -1512,7 +1539,7 @@ mod tests {
             },
             2,
         );
-        assert_eq!(r.f_index, 1); // (2 & 2) >> 1
+        assert_eq!(r.anim.index, 1); // (2 & 2) >> 1
         r.step(
             &Miner {
                 y: 0,
@@ -1521,7 +1548,7 @@ mod tests {
             },
             3,
         );
-        assert_eq!(r.f_index, 1); // (3 & 2) >> 1
+        assert_eq!(r.anim.index, 1); // (3 & 2) >> 1
     }
 
     #[test]
