@@ -193,10 +193,11 @@ All seven phases committed locally (not pushed), gates green after every
 commit, all 24 golden replays byte-identical, this plan marked COMPLETE with
 the commit list.
 
-## Status: COMPLETE (2026-11-23)
+## Status: COMPLETE (2026-11-23; codes-card correction 2026-11-24)
 
 All seven phases landed locally, gates green after every commit, goldens
-byte-identical throughout (never `UPDATE_GOLDEN=1`):
+byte-identical throughout except the deliberate phase-7 follow-up below
+(`87627de`, which regenerated only `tests/golden/idle.hashes`):
 
 - Phase 1 `4f4dc08` — one text-grammar owner (TextToken/text_tokens; the
   reviewer proved token-stream equivalence over all 97,656 strings of
@@ -219,12 +220,17 @@ byte-identical throughout (never `UPDATE_GOLDEN=1`):
   55 rows' rate), and index stays i32 not u8 (vertical walkers increment
   it unbounded; u8 would overflow-panic within ~4s of play and inside
   the 500-frame sweeps).
-- Phase 7 `5fc759f` — Attempt/CodesKey enums, [u8; 4] code, u8 pos, and
-  the CODES_SPRITE u16 table baked through a const interleave (the old
-  rows' dead high entries dropped); video_draw_robot_i32 deleted.
-  Deliberate deviation from the Option<u8> sketch: C's codesKey had three
-  states (0 idle, -1 get_code's one-shot cursor redraw, 1..=4 pressed),
-  so key is a three-variant CodesKey enum.
+- Phase 7 `906662f` — Attempt/CodesKey enums, [u8; 4] code, u8 pos;
+  video_draw_robot_i32 deleted. Deliberate deviation from the Option<u8>
+  sketch: C's codesKey had three states (0 idle, -1 get_code's one-shot
+  cursor redraw, 1..=4 pressed), so key is a three-variant CodesKey enum.
+  Follow-up `87627de` — the phase-7 interleave comment claimed the C
+  original interleaved int[16] halves; the C original actually declares
+  u16 codesSprite[4][16] and draws all 16 words as 16 raster rows
+  (codes.c:38-45, video.c:397-417), so CODES_SPRITE is now the verbatim
+  table and the idle golden was deliberately regenerated
+  (UPDATE_GOLDEN=1; video diverges from frame 337, where the card is
+  first drawn; the other 23 replays stayed byte-identical).
 
 Interleaved with (and unaffected by) the parallel robots-unit-tests plan
 commits; the working tree was shared but never conflicted. Commit
