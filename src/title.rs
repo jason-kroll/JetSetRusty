@@ -65,7 +65,7 @@ pub(crate) fn game_start() {
     }
 
     GAME_STATE.set_mode(GameMode::Normal);
-    GAME_STATE.game_paused.store(0, Ordering::Relaxed);
+    GAME_STATE.paused.store(false, Ordering::Relaxed);
 
     set_screen(Screen::Game(GamePhase::Init));
 }

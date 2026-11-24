@@ -135,7 +135,11 @@ pub(crate) struct GameState {
     pub(crate) cheat_enabled: AtomicBool,
     pub(crate) clock_ticks: AtomicI32,
     pub(crate) frame: AtomicBool,
-    pub(crate) game_paused: AtomicI32, // counter: 0 = unpaused, counts up while paused
+    // Paused state, split from C's triple-duty `gamePaused` int: the flag,
+    // plus the pause-screen attract animation counter, which advances one
+    // per paused frame and wraps at PAUSE_ANIM_WRAP.
+    pub(crate) paused: AtomicBool,
+    pub(crate) pause_anim: AtomicU8,
     pub(crate) inactivity_timer: AtomicI32,
     pub(crate) item_count: AtomicI32,
     pub(crate) level: AtomicI32,
@@ -210,7 +214,8 @@ pub(crate) static GAME_STATE: LazyLock<GameState> = LazyLock::new(|| GameState {
     cheat_enabled: AtomicBool::new(false),
     clock_ticks: AtomicI32::new(0),
     frame: AtomicBool::new(false),
-    game_paused: AtomicI32::new(0),
+    paused: AtomicBool::new(false),
+    pause_anim: AtomicU8::new(0),
     inactivity_timer: AtomicI32::new(0),
     item_count: AtomicI32::new(0),
     level: AtomicI32::new(0),
@@ -276,25 +281,30 @@ pub(crate) fn game_init_room(miner: &mut Miner) {
 
     // Phase: PausedDrawOnce when paused (the drawer runs once, then clears),
     // Play otherwise.
-    if game.game_paused.load(Ordering::Relaxed) != 0 {
+    if game.paused.load(Ordering::Relaxed) {
         set_screen(Screen::Game(GamePhase::PausedDrawOnce));
     } else {
         set_screen(Screen::Game(GamePhase::Play));
     }
 }
 
+/// The pause screen's attract animation wraps every 16*5 frames — C's
+/// `gamePaused == 16 * 5` test on the old triple-duty counter.
+const PAUSE_ANIM_WRAP: u8 = 16 * 5;
+
 pub(crate) fn game_pause(state: bool) {
     let game = &*GAME_STATE;
 
-    if (game.game_paused.load(Ordering::Relaxed) != 0) == state || game.mode() >= GameMode::Running
-    {
+    if game.paused.load(Ordering::Relaxed) == state || game.mode() >= GameMode::Running {
         return;
     }
 
-    game.game_paused
-        .store(if state { 1 } else { 0 }, Ordering::Relaxed);
+    game.paused.store(state, Ordering::Relaxed);
+    // The anim counter mirrors the old single int: 1 when pausing, cleared
+    // on unpause (only the Pause-phase ticker advances it).
+    game.pause_anim.store(u8::from(state), Ordering::Relaxed);
 
-    if game.game_paused.load(Ordering::Relaxed) != 0 {
+    if game.paused.load(Ordering::Relaxed) {
         if game.cheat_enabled.load(Ordering::Relaxed) {
             set_screen(Screen::Game(GamePhase::PauseCheat));
         } else {
@@ -327,7 +337,7 @@ pub(crate) fn do_game_responder() {
     game.inactivity_timer.store(0, Ordering::Relaxed);
 
     match GAME_INPUT.with(Cell::get) {
-        Key::Pause => game_pause(game.game_paused.load(Ordering::Relaxed) == 0),
+        Key::Pause => game_pause(!game.paused.load(Ordering::Relaxed)),
         Key::Mute => {
             let new_music = !game.music.load(Ordering::Relaxed);
             game.music.store(new_music, Ordering::Relaxed);
@@ -415,16 +425,16 @@ pub(crate) fn do_draw_clock() {
 pub(crate) fn do_pause_ticker() {
     let game = &*GAME_STATE;
 
-    let old_paused = game.game_paused.fetch_add(1, Ordering::Relaxed);
-    if old_paused == 16 * 5 {
-        game.game_paused.store(1, Ordering::Relaxed);
+    let old_anim = game.pause_anim.fetch_add(1, Ordering::Relaxed);
+    if old_anim == PAUSE_ANIM_WRAP {
+        game.pause_anim.store(1, Ordering::Relaxed);
     }
 }
 
 pub(crate) fn do_pause_drawer() {
     let game = &*GAME_STATE;
 
-    if game.game_paused.load(Ordering::Relaxed) == 16 * 5 {
+    if game.pause_anim.load(Ordering::Relaxed) == PAUSE_ANIM_WRAP {
         level_set_border();
         video_cycle_colours();
     }
@@ -449,7 +459,7 @@ pub(crate) fn game_game_reset() {
     game.clock_ticks.store(0, Ordering::Relaxed);
 
     // gamePaused = 0
-    game.game_paused.store(0, Ordering::Relaxed);
+    game.paused.store(false, Ordering::Relaxed);
 
     // miner_set_seq(0, 20)
     miner_set_seq(0, 20);
@@ -465,7 +475,7 @@ pub(crate) fn game_game_reset() {
 pub(crate) fn game_cheat_enabled() {
     let game = &*GAME_STATE;
 
-    if game.game_paused.load(Ordering::Relaxed) != 0 {
+    if game.paused.load(Ordering::Relaxed) {
         // gameFrame = 1
         game.frame.store(true, Ordering::Relaxed);
 
