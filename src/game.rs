@@ -151,8 +151,48 @@ pub(crate) struct GameState {
     pub(crate) score_items: AtomicU8,
 
     // Less frequent, needs interior mutability, mutex-protected fields (more expensive)
-    pub(crate) score_clock: Mutex<[u8; 3]>,
+    pub(crate) score_clock: Mutex<ClockTime>,
     pub(crate) timer: Mutex<Timer>,
+}
+
+/// The status-bar clock — C's `gameScoreClock[3]` (minutes, hours, am/pm)
+/// with named fields. Defaults to 7:00 AM.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClockTime {
+    minute: u8,
+    hour: u8,
+    pm: bool,
+}
+
+impl Default for ClockTime {
+    fn default() -> Self {
+        Self {
+            minute: 0,
+            hour: 7,
+            pm: false, // 7:00 AM
+        }
+    }
+}
+
+impl ClockTime {
+    /// Advance one game minute, C's ClockTicker inner logic. Returns true on
+    /// the pm→am flip (12 hours elapsed) — the caller queues game over from
+    /// it while still below Maria mode.
+    fn tick_minute(&mut self) -> bool {
+        self.minute += 1;
+        let mut flipped_to_am = false;
+        if self.minute == 60 {
+            self.minute = 0;
+            self.hour += 1;
+            if self.hour == 12 {
+                self.pm = !self.pm;
+                flipped_to_am = !self.pm;
+            } else if self.hour == 13 {
+                self.hour = 1;
+            }
+        }
+        flipped_to_am
+    }
 }
 
 // Per-room border colour, indexed by level. Was the `levelBorder` C global (in
@@ -182,7 +222,7 @@ pub(crate) static GAME_STATE: LazyLock<GameState> = LazyLock::new(|| GameState {
     // C: `int gameMusic = MUS_PLAY;` — music on by default.
     music: AtomicBool::new(true),
     score_items: AtomicU8::new(0),
-    score_clock: Mutex::new([0, 7, 0]), // 7:00 AM
+    score_clock: Mutex::new(ClockTime::default()), // 7:00 AM
     timer: Mutex::new(Timer::default()),
 });
 
@@ -356,12 +396,12 @@ pub(crate) fn do_draw_clock() {
         .lock()
         .expect("GAME_STATE.score_clock lock poisoned");
 
-    text[CLOCK_AM_PM_SLOT] = if score_clock[2] != 0 { b'p' } else { b'a' };
-    text[CLOCK_MINUTE_ONES_SLOT] = (score_clock[0] % 10) + b'0';
-    text[CLOCK_MINUTE_TENS_SLOT] = (score_clock[0] / 10) + b'0';
-    text[CLOCK_HOUR_ONES_SLOT] = (score_clock[1] % 10) + b'0';
-    if score_clock[1] > 9 {
-        text[CLOCK_HOUR_TENS_SLOT] = (score_clock[1] / 10) + b'0';
+    text[CLOCK_AM_PM_SLOT] = if score_clock.pm { b'p' } else { b'a' };
+    text[CLOCK_MINUTE_ONES_SLOT] = (score_clock.minute % 10) + b'0';
+    text[CLOCK_MINUTE_TENS_SLOT] = (score_clock.minute / 10) + b'0';
+    text[CLOCK_HOUR_ONES_SLOT] = (score_clock.hour % 10) + b'0';
+    if score_clock.hour > 9 {
+        text[CLOCK_HOUR_TENS_SLOT] = (score_clock.hour / 10) + b'0';
     }
 
     video_write_large(
@@ -400,7 +440,7 @@ pub(crate) fn game_game_reset() {
     *game
         .score_clock
         .lock()
-        .expect("GAME_STATE.score_clock lock poisoned") = [0, 7, 0];
+        .expect("GAME_STATE.score_clock lock poisoned") = ClockTime::default();
 
     // DoClockUpdate = do_draw_clock
     CLOCK_REDRAW.with(|c| c.set(true));
@@ -629,18 +669,9 @@ pub(crate) fn clock_ticker() {
         .score_clock
         .lock()
         .expect("GAME_STATE.score_clock lock poisoned");
-    clock[0] += 1;
-    if clock[0] == 60 {
-        clock[0] = 0;
-        clock[1] += 1;
-        if clock[1] == 12 {
-            clock[2] = 1 - clock[2];
-            if (clock[2] == 0) && (game.mode() < GameMode::Maria) {
-                queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));
-            }
-        } else if clock[1] == 13 {
-            clock[1] = 1;
-        }
+    let flipped_to_am = clock.tick_minute();
+    if flipped_to_am && game.mode() < GameMode::Maria {
+        queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));
     }
 
     CLOCK_REDRAW.with(|c| c.set(true));
