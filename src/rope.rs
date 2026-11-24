@@ -7,8 +7,8 @@ use crate::levels::level_dir;
 use crate::video::{
     VIDEO_PIXEL, buf_index, video_draw_rope_seg, video_draw_rope_seg_inner, video_pixel_has_willy,
 };
-use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::Ordering;
 
 const ROPE_SEGS: i32 = 33;
 
@@ -117,42 +117,67 @@ static ROPE_DATA: [RopeData; 86] = [
     RopeData::new(3, 2),
 ];
 
-static ROPE_MOVE: [i32; 2] = [-1, 1];
-
-// ----------------------------------------------------------------------------
-// Rope state - using Atomic types for thread-safe access
-// ----------------------------------------------------------------------------
-
-struct RopeState {
-    dir: AtomicI32,
-    pos: AtomicI32,
-    hold: AtomicBool,
-    x: AtomicI32,
-    side: AtomicI32,
-    ink: AtomicU8,
+/// The rope's swing direction, C's 0/1 `ropeDir` bit (Left = old 0, Right
+/// = old 1). C only ever combined it by xor (`ROPE_MOVE[dir ^ side]`,
+/// `dir ^ 1` at the swing's end), so the variant names are nominal — the
+/// C bit values are what matter and they are pinned by the goldens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SwingDir {
+    Left,
+    Right,
 }
 
-impl Default for RopeState {
-    fn default() -> Self {
-        Self {
-            dir: AtomicI32::new(0),
-            pos: AtomicI32::new(0),
-            hold: AtomicBool::new(false),
-            x: AtomicI32::new(0),
-            side: AtomicI32::new(0),
-            ink: AtomicU8::new(0),
+impl SwingDir {
+    fn opposite(self) -> Self {
+        match self {
+            SwingDir::Left => SwingDir::Right,
+            SwingDir::Right => SwingDir::Left,
+        }
+    }
+
+    /// C's `ROPE_MOVE[dir ^ bit]` lookup, typed. The deleted table was
+    /// `[-1, 1]`, so the result is -1 when `bit` encodes the same C bit as
+    /// this direction and +1 otherwise.
+    fn step_sign(self, bit: bool) -> i32 {
+        if (self == SwingDir::Right) == bit {
+            -1
+        } else {
+            1
         }
     }
 }
 
-static ROPE: RopeState = RopeState {
-    dir: AtomicI32::new(0),
-    pos: AtomicI32::new(0),
-    hold: AtomicBool::new(false),
-    x: AtomicI32::new(0),
-    side: AtomicI32::new(0),
-    ink: AtomicU8::new(0),
-};
+// ----------------------------------------------------------------------------
+// Rope state — main-thread-only, plain fields behind a thread-local RefCell
+// ----------------------------------------------------------------------------
+
+struct RopeState {
+    dir: SwingDir,
+    pos: i32,
+    hold: bool,
+    x: i32,
+    /// Which way the hanging segments offset: C's 0/1 `ropeSide` bit
+    /// (false = old 0). Flips each time the swing crosses pos == 0.
+    side: bool,
+    ink: u8,
+}
+
+thread_local! {
+    // Nothing outside the main thread reads the rope state (the audio
+    // thread uses AUDIO_STATE exclusively — AGENTS.md Audio Model), so
+    // plain fields behind a thread-local RefCell, the same pattern as
+    // robots.rs's ROBOT_THIS.
+    static ROPE: RefCell<RopeState> = const {
+        RefCell::new(RopeState {
+            dir: SwingDir::Left,
+            pos: 0,
+            hold: false,
+            x: 0,
+            side: false,
+            ink: 0,
+        })
+    };
+}
 
 // Whether the current room has a rope, set by rope_init per room. The old
 // ROPE_TICKER/ROPE_DRAWER fn-pointer slots collapse into this one flag:
@@ -182,106 +207,111 @@ pub(crate) fn rope_draw(miner: &mut Miner) {
 // ----------------------------------------------------------------------------
 
 fn do_rope_drawer(miner: &mut Miner) {
-    let data_idx = usize::try_from(ROPE.pos.load(Ordering::Relaxed)).expect("rope pos >= 0");
-    let ink = ROPE.ink.load(Ordering::Relaxed);
+    ROPE.with(|state| {
+        let mut rope = state.borrow_mut();
+        let data_idx = usize::try_from(rope.pos).expect("rope pos >= 0");
+        let ink = rope.ink;
 
-    let mut x = ROPE.x.load(Ordering::Relaxed) * 8;
-    let mut y: i32 = 0;
+        let mut x = rope.x * 8;
+        let mut y: i32 = 0;
 
-    video_draw_rope_seg(x, ink);
+        video_draw_rope_seg(x, ink);
 
-    if ROPE.pos.load(Ordering::Relaxed) == 0 {
-        ROPE.side
-            .store(ROPE.side.load(Ordering::Relaxed) ^ 1, Ordering::Relaxed);
-    }
-
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-    for (seg, data) in (1..ROPE_SEGS).zip(ROPE_DATA.iter().skip(data_idx)) {
-        y += data.y;
-        x -= data.x
-            * ROPE_MOVE[usize::try_from(ROPE.side.load(Ordering::Relaxed)).expect("rope side 0/1")];
-
-        let pos = y * WIDTH + x;
-
-        // Check for Willy collision
-        let willy_rope_zero = GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) == 0;
-        if willy_rope_zero && video_pixel_has_willy(&pixels[buf_index(pos)]) {
-            GAME_STATE.miner_willy_rope.store(seg, Ordering::Relaxed);
-            ROPE.hold.store(true, Ordering::Relaxed);
+        if rope.pos == 0 {
+            rope.side = !rope.side;
         }
 
-        // Handle Willy position if holding rope
-        let willy_on_rope = GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) == seg;
-        if willy_on_rope && ROPE.hold.load(Ordering::Relaxed) {
-            let willy_x = x & 248;
-            let willy_y = y - 8;
+        let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
+        for (seg, data) in (1..ROPE_SEGS).zip(ROPE_DATA.iter().skip(data_idx)) {
+            y += data.y;
+            // C: ROPE_MOVE[side] — segments offset against side's bit
+            // (false = old 0 = -1, true = old 1 = +1).
+            x -= data.x * if rope.side { 1 } else { -1 };
 
-            let frame = if (x & 6) == 6 {
-                1
-            } else if (x & 4) != 0 {
-                0
-            } else {
-                if (x & 2) != 0 { 3 } else { 2 }
-            };
+            let pos = y * WIDTH + x;
 
-            miner.x = if frame < 2 { willy_x } else { willy_x - 8 };
-            miner.y = willy_y;
-            miner.frame = frame;
-            miner.tile = miner.y / 8 * 32 + miner.x / 8;
-            miner.align = 4;
-        }
-
-        video_draw_rope_seg_inner(&mut pixels, pos, ink);
-    }
-
-    // Handle negative minerWillyRope
-    if GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) < 0 {
-        GAME_STATE.miner_willy_rope.fetch_add(1, Ordering::Relaxed);
-        ROPE.hold.store(false, Ordering::Relaxed);
-        return;
-    }
-
-    // Handle rope movement when holding
-    if ROPE.hold.load(Ordering::Relaxed) {
-        let willy_moving = miner.moving;
-        if willy_moving {
-            let dir = ROPE.dir.load(Ordering::Relaxed);
-            // Old packing: dir ^ willy_dir with willy_dir = D_LEFT as 0/1.
-            let willy_left = i32::from(miner.dir == Facing::Left);
-            let current_rope = GAME_STATE.miner_willy_rope.load(Ordering::Relaxed);
-            let seg =
-                current_rope + ROPE_MOVE[usize::try_from(dir ^ willy_left).expect("dir bit 0/1")];
-
-            let level_dir = level_dir(Direction::Above);
-            let adjusted_seg = if level_dir == 0 && seg < 15 { 15 } else { seg };
-
-            if adjusted_seg < ROPE_SEGS {
-                GAME_STATE
-                    .miner_willy_rope
-                    .store(adjusted_seg, Ordering::Relaxed);
-                return;
+            // Check for Willy collision
+            let willy_rope_zero = GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) == 0;
+            if willy_rope_zero && video_pixel_has_willy(&pixels[buf_index(pos)]) {
+                GAME_STATE.miner_willy_rope.store(seg, Ordering::Relaxed);
+                rope.hold = true;
             }
 
-            GAME_STATE.miner_willy_rope.store(-16, Ordering::Relaxed);
-            miner.y &= 124;
-            miner.air = 0;
+            // Handle Willy position if holding rope
+            let willy_on_rope = GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) == seg;
+            if willy_on_rope && rope.hold {
+                let willy_x = x & 248;
+                let willy_y = y - 8;
+
+                let frame = if (x & 6) == 6 {
+                    1
+                } else if (x & 4) != 0 {
+                    0
+                } else {
+                    if (x & 2) != 0 { 3 } else { 2 }
+                };
+
+                miner.x = if frame < 2 { willy_x } else { willy_x - 8 };
+                miner.y = willy_y;
+                miner.frame = frame;
+                miner.tile = miner.y / 8 * 32 + miner.x / 8;
+                miner.align = 4;
+            }
+
+            video_draw_rope_seg_inner(&mut pixels, pos, ink);
         }
-    }
+
+        // Handle negative minerWillyRope
+        if GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) < 0 {
+            GAME_STATE.miner_willy_rope.fetch_add(1, Ordering::Relaxed);
+            rope.hold = false;
+            return;
+        }
+
+        // Handle rope movement when holding
+        if rope.hold {
+            let willy_moving = miner.moving;
+            if willy_moving {
+                let dir = rope.dir;
+                // C: ROPE_MOVE[dir ^ willy_dir] with willy_dir = D_LEFT as 0/1.
+                let willy_left = miner.dir == Facing::Left;
+                let current_rope = GAME_STATE.miner_willy_rope.load(Ordering::Relaxed);
+                let seg = current_rope + dir.step_sign(willy_left);
+
+                let level_dir = level_dir(Direction::Above);
+                let adjusted_seg = if level_dir == 0 && seg < 15 { 15 } else { seg };
+
+                if adjusted_seg < ROPE_SEGS {
+                    GAME_STATE
+                        .miner_willy_rope
+                        .store(adjusted_seg, Ordering::Relaxed);
+                    return;
+                }
+
+                GAME_STATE.miner_willy_rope.store(-16, Ordering::Relaxed);
+                miner.y &= 124;
+                miner.air = 0;
+            }
+        }
+    });
 }
 
 fn do_rope_ticker() {
-    let dir = ROPE.dir.load(Ordering::Relaxed);
-    let side = ROPE.side.load(Ordering::Relaxed);
-    let step = ROPE_MOVE[usize::try_from(dir ^ side).expect("dir bit 0/1")] * 2;
+    ROPE.with(|state| {
+        let mut rope = state.borrow_mut();
+        let dir = rope.dir;
+        let side = rope.side;
+        let step = dir.step_sign(side) * 2;
 
-    let new_pos = ROPE.pos.load(Ordering::Relaxed) + step;
-    ROPE.pos.store(new_pos, Ordering::Relaxed);
+        let new_pos = rope.pos + step;
+        rope.pos = new_pos;
 
-    if new_pos < 16 {
-        ROPE.pos.store(new_pos + step, Ordering::Relaxed);
-    } else if new_pos == 54 {
-        ROPE.dir.store(dir ^ 1, Ordering::Relaxed);
-    }
+        if new_pos < 16 {
+            rope.pos = new_pos + step;
+        } else if new_pos == 54 {
+            rope.dir = dir.opposite();
+        }
+    });
 }
 
 pub(crate) fn rope_init() {
@@ -298,12 +328,15 @@ pub(crate) fn rope_init() {
         }
     };
 
-    ROPE.x.store(x, Ordering::Relaxed);
-    ROPE.ink.store(ink, Ordering::Relaxed);
-    ROPE.dir.store(0, Ordering::Relaxed);
-    ROPE.pos.store(34, Ordering::Relaxed);
-    ROPE.side.store(0, Ordering::Relaxed);
-    ROPE.hold.store(false, Ordering::Relaxed);
+    ROPE.with(|state| {
+        let mut rope = state.borrow_mut();
+        rope.x = x;
+        rope.ink = ink;
+        rope.dir = SwingDir::Left; // C: ropeDir = 0
+        rope.pos = 34;
+        rope.side = false;
+        rope.hold = false;
+    });
 
     ROPE_ACTIVE.with(|c| c.set(true));
 }
