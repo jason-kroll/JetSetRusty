@@ -69,7 +69,7 @@ struct Robot {
 }
 
 impl Robot {
-    fn step(&mut self, miner: &Miner) {
+    fn step(&mut self, miner: &Miner, clock_ticks: i32) {
         match self.move_ {
             Move::Nothing => {}
             Move::Left => do_move_left(self),
@@ -79,7 +79,7 @@ impl Robot {
             Move::Static => do_move_static(self),
             Move::ArrowLeft => do_move_arrow_left(self),
             Move::ArrowRight => do_move_arrow_right(self),
-            Move::Maria => do_move_maria(self, miner),
+            Move::Maria => do_move_maria(self, miner, clock_ticks),
         }
     }
 
@@ -1269,14 +1269,15 @@ fn do_move_arrow_right(robot: &mut Robot) {
     robot.min = robot.max * 8;
 }
 
-fn do_move_maria(robot: &mut Robot, miner: &Miner) {
-    // Maria reacts to Willy's position, passed in by the caller.
+fn do_move_maria(robot: &mut Robot, miner: &Miner, clock_ticks: i32) {
+    // Maria reacts to Willy's position and the music clock, both passed in
+    // by the caller.
     if miner.y < 96 && miner.air == 0 {
         robot.f_index = 3;
     } else if miner.y < 104 && miner.air == 0 {
         robot.f_index = 2;
     } else {
-        robot.f_index = (GAME_STATE.clock_ticks.load(Ordering::Relaxed) & 2) >> 1;
+        robot.f_index = (clock_ticks & 2) >> 1;
     }
 }
 
@@ -1311,9 +1312,13 @@ fn do_draw_arrow(robot: &Robot) {
 // --- Entry points (called from game.rs / title.rs) ---------------------------
 
 pub(crate) fn robots_ticker(miner: &Miner) {
+    // One load per tick: nothing inside the loop writes clock_ticks (the
+    // clock writes in do_game_ticker run after robots_ticker returns), so
+    // this is unobservable versus loading inside each Maria step.
+    let clock_ticks = GAME_STATE.clock_ticks.load(Ordering::Relaxed);
     ROBOT_THIS.with(|robots| {
         for robot in robots.borrow_mut().iter_mut() {
-            robot.step(miner);
+            robot.step(miner, clock_ticks);
         }
     });
 }
