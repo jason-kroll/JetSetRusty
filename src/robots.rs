@@ -1241,32 +1241,41 @@ fn do_move_static(robot: &mut Robot) {
 // `min` is the derived pixel offset, and `speed` holds the arrow direction
 // passed to video_draw_arrow.
 
-fn do_move_arrow_left(robot: &mut Robot) {
+// Pure arrow-step cores: they return whether the sfx frame was hit (computed
+// from the post-step value *before* the wrap) and leave the pan/sfx side
+// effects to the wrappers, which keep the exact pan-then-sfx ordering.
+fn arrow_step_left(robot: &mut Robot) -> bool {
     robot.max -= 1;
-    if robot.max == 44 {
-        AUDIO_PAN_X.with(|c| c.set(256));
-        audio_sfx(Sfx::Arrow);
-    }
-
+    let fire = robot.max == 44;
     if robot.max < 0 {
         robot.max = 255;
     }
-
     robot.min = robot.max * 8;
+    fire
 }
 
-fn do_move_arrow_right(robot: &mut Robot) {
+fn arrow_step_right(robot: &mut Robot) -> bool {
     robot.max += 1;
-    if robot.max == 244 {
-        AUDIO_PAN_X.with(|c| c.set(0));
-        audio_sfx(Sfx::Arrow);
-    }
-
+    let fire = robot.max == 244;
     if robot.max > 255 {
         robot.max = 0;
     }
-
     robot.min = robot.max * 8;
+    fire
+}
+
+fn do_move_arrow_left(robot: &mut Robot) {
+    if arrow_step_left(robot) {
+        AUDIO_PAN_X.with(|c| c.set(256));
+        audio_sfx(Sfx::Arrow);
+    }
+}
+
+fn do_move_arrow_right(robot: &mut Robot) {
+    if arrow_step_right(robot) {
+        AUDIO_PAN_X.with(|c| c.set(0));
+        audio_sfx(Sfx::Arrow);
+    }
 }
 
 fn do_move_maria(robot: &mut Robot, miner: &Miner, clock_ticks: i32) {
@@ -1513,6 +1522,32 @@ mod tests {
             3,
         );
         assert_eq!(r.f_index, 1); // (3 & 2) >> 1
+    }
+
+    #[test]
+    fn left_arrow_fires_once_at_44_and_wraps_at_zero() {
+        let mut r = walker(Move::ArrowLeft);
+        r.max = 45;
+        assert!(arrow_step_left(&mut r)); // 45 -> 44: fires
+        assert_eq!(r.min, 44 * 8);
+        assert!(!arrow_step_left(&mut r)); // 44 -> 43: silent
+        r.max = 0;
+        assert!(!arrow_step_left(&mut r)); // 0 -> -1 wraps to 255, no fire
+        assert_eq!(r.max, 255);
+        assert_eq!(r.min, 255 * 8);
+    }
+
+    #[test]
+    fn right_arrow_fires_once_at_244_and_wraps_at_255() {
+        let mut r = walker(Move::ArrowRight);
+        r.max = 243;
+        assert!(arrow_step_right(&mut r)); // 243 -> 244: fires
+        assert_eq!(r.min, 244 * 8);
+        assert!(!arrow_step_right(&mut r)); // 244 -> 245: silent
+        r.max = 255;
+        assert!(!arrow_step_right(&mut r)); // 255 -> 256 wraps to 0, no fire
+        assert_eq!(r.max, 0);
+        assert_eq!(r.min, 0);
     }
 
     #[test]
