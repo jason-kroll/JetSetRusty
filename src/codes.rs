@@ -213,28 +213,18 @@ static CODES_DIGIT: [i32; 180] = [
     160, 109, 112, 29, 195, 210, 141, 118, 62, 180, 141, 213, 181, 134, 138, 115, 208, 118
 ];
 
-/// Expand one 8-word card row into the 16-word raster the C original
-/// really drew: it passed `int[16]` tables where a `u16*` was expected, so
-/// the words the renderer saw were each int's low half interleaved with
-/// its (zero) high half — every odd word is blank and the card renders on
-/// every other raster line. The dead high entries of the old 16-value rows
-/// are dropped; only the low halves ever reached the screen.
-const fn interleaved(row: [u16; 8]) -> [u16; 16] {
-    let mut out = [0u16; 16];
-    let mut i = 0;
-    while i < 8 {
-        out[2 * i] = row[i];
-        i += 1;
-    }
-    out
-}
-
+/// The copy-protection card sprites, verbatim from the C original
+/// (`codesSprite`, reference/c-original/src/codes.c:38-44): u16 rows passed
+/// straight to Video_DrawRobot, which draws all 16 words as 16 consecutive
+/// raster rows (video.c:397-418). The port drew every other raster line
+/// from the original transcription (the table was retyped to int[16] and
+/// misread as interleaved low/high halves); corrected here to match C.
 #[rustfmt::skip]
 const CODES_SPRITE: [[u16; 16]; 4] = [
-    interleaved([32766, 49923, 49149, 49149, 65533, 65533, 65533, 63997]),
-    interleaved([32766, 50947, 49149, 49149, 65533, 65533, 65533, 61951]),
-    interleaved([32766, 50691, 49149, 49149, 49149, 65533, 65535, 61951]),
-    interleaved([32766, 50691, 49149, 49149, 49149, 49151, 65535, 65023]),
+    [32766, 49923, 49149, 49149, 65533, 65533, 65533, 63997, 61951, 63999, 63999, 63999, 63997, 63997, 65531, 32766],
+    [32766, 50947, 49149, 49149, 65533, 65533, 65533, 61951, 60671, 64767, 63999, 62463, 59391, 57597, 65523, 32766],
+    [32766, 50691, 49149, 49149, 49149, 65533, 65535, 61951, 60671, 64767, 61951, 64767, 60671, 61949, 65511, 32766],
+    [32766, 50691, 49149, 49149, 49149, 49151, 65535, 65023, 63999, 61951, 59903, 57599, 63999, 63997, 65435, 32766],
 ];
 
 // Wire layout of `cell`, consumed by video_write's control-byte grammar:
