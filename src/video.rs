@@ -485,19 +485,6 @@ pub(crate) fn video_draw_robot_inner(pixels: &mut [Pixel], pos: i32, line: &[u16
     }
 }
 
-pub(crate) fn video_draw_robot_i32(pos: i32, line: &[i32; 16], ink: u8) {
-    // The C original passed an int[16] where a u16* was expected, so the
-    // raster lines are the interleaved low/high halves of the first 8 i32s
-    // (all values are < 2^16, so the high halves are zero). Reproduce that
-    // byte layout exactly.
-    let mut words = [0u16; 16];
-    for (i, &v) in line[..8].iter().enumerate() {
-        words[2 * i] = u16::try_from(v & 0xffff).expect("low 16 bits");
-        words[2 * i + 1] = u16::try_from((v >> 16) & 0xffff).expect("high 16 bits");
-    }
-    video_draw_robot(pos, &words, ink);
-}
-
 pub(crate) fn video_draw_sprite(pos: i32, line: &[u16; 16], paper: u8, ink: u8) {
     let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned"); // WARN: Lock!
     video_draw_sprite_inner(&mut pixels, pos, line, paper, ink);

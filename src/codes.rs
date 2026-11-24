@@ -5,7 +5,7 @@ use crate::common::{HEIGHT, WIDTH};
 use crate::dispatch::{Pending, Screen, TitlePhase, queue_pending};
 use crate::game_main::{GAME_INPUT, VIDEO_FLASH, do_quit, system_border, system_rnd};
 
-use crate::video::{video_draw_robot_i32, video_pixel_fill, video_write, video_write_large};
+use crate::video::{video_draw_robot, video_pixel_fill, video_write, video_write_large};
 use std::cell::{Cell, RefCell};
 
 thread_local! {
@@ -31,30 +31,47 @@ pub(crate) fn codes_enter() {
 }
 
 pub(crate) struct CodesState {
-    pub(crate) attempt: i32,
+    pub(crate) attempt: Attempt,
     pub(crate) needed: i32,
-    pub(crate) pos: i32,
-    pub(crate) pos_last: i32,
-    pub(crate) code: [i32; 4],
-    pub(crate) key: i32,
+    pub(crate) pos: u8,
+    pub(crate) pos_last: u8,
+    pub(crate) code: [u8; 4],
+    pub(crate) key: CodesKey,
     pub(crate) cell: [u8; 7],
+}
+
+/// C's `codesAttempt` int: which try at the copy-protection card this is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Attempt {
+    First,
+    Second,
+}
+
+/// C's `codesKey` int had three states, not two: 0 = idle, -1 = the
+/// one-shot cursor redraw `get_code` queues, 1..=4 = a pressed colour key
+/// awaiting the ticker. A plain `Option` cannot carry the middle state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CodesKey {
+    Idle,
+    InitialRedraw,
+    Digit(u8),
 }
 
 impl CodesState {
     pub(crate) const fn new() -> Self {
         Self {
-            attempt: 1,
+            attempt: Attempt::First,
             needed: 0,
             pos: 0,
             pos_last: 0,
             code: [0; 4],
-            key: 0,
+            key: CodesKey::Idle,
             cell: [0x01, 0x00, 0x02, 0x07, 0x14, 0x14, 0x00],
         }
     }
 
     fn code_val(&self, p: usize, s: i32) -> i32 {
-        (self.code[p] - 1) << s
+        (i32::from(self.code[p]) - 1) << s
     }
 
     fn get_code(&mut self) {
@@ -70,7 +87,7 @@ impl CodesState {
         self.needed = CODES_DIGIT[usize::try_from(self.needed).expect("needed 0..179")];
 
         self.code = [0; 4];
-        self.key = -1;
+        self.key = CodesKey::InitialRedraw;
         self.pos = 0;
         self.pos_last = 0;
 
@@ -86,16 +103,14 @@ impl CodesState {
         self.cell[CELL_INK_ARG] = 0x07;
         draw_cursor(&self.code, &mut self.cell, self.pos);
 
-        if self.key == 0 {
+        if self.key == CodesKey::Idle {
             return;
         }
 
-        self.cell[CELL_INK_ARG] =
-            u8::try_from(self.code[usize::try_from(self.pos_last).expect("cursor pos 0..=3")])
-                .expect("code char fits u8");
+        self.cell[CELL_INK_ARG] = self.code[usize::from(self.pos_last)];
         draw_cursor(&self.code, &mut self.cell, self.pos_last);
 
-        self.key = 0;
+        self.key = CodesKey::Idle;
     }
 
     fn do_codes_ticker(&mut self) {
@@ -107,22 +122,23 @@ impl CodesState {
             self.cell[CELL_INK_CTRL] = 0x02;
         }
 
-        if self.key < 1 {
-            return;
-        }
+        let digit = match self.key {
+            CodesKey::Digit(digit) => digit,
+            CodesKey::Idle | CodesKey::InitialRedraw => return,
+        };
 
         self.pos_last = self.pos;
-        self.code[usize::try_from(self.pos).expect("cursor pos 0..=3")] = self.key;
+        self.code[usize::from(self.pos)] = digit;
         self.pos = (self.pos + 1) & 3;
     }
 
     // b"" byte-string literals carry the interior nul bytes these control strings need
     fn do_codes_responder(&mut self) {
         match GAME_INPUT.with(Cell::get) {
-            K1 => self.key = 1, // blue
-            K2 => self.key = 2, // red
-            K3 => self.key = 3, // magenta
-            K4 => self.key = 4, // green
+            K1 => self.key = CodesKey::Digit(1), // blue
+            K2 => self.key = CodesKey::Digit(2), // red
+            K3 => self.key = CodesKey::Digit(3), // magenta
+            K4 => self.key = CodesKey::Digit(4), // green
 
             Enter => {
                 if self.code[3] == 0 {
@@ -139,7 +155,7 @@ impl CodesState {
                     return;
                 }
 
-                if self.attempt == 2 {
+                if self.attempt == Attempt::Second {
                     do_quit();
                     return;
                 }
@@ -149,7 +165,7 @@ impl CodesState {
                     8 * 8,
                     b"\x01\x00\x02\x05Sorry, try code at location     \x00",
                 );
-                self.attempt = 2;
+                self.attempt = Attempt::Second;
                 self.get_code();
             }
 
@@ -169,13 +185,13 @@ impl CodesState {
             b"\x01\x00\x02\x05Enter Code at grid location     \x00",
         );
         video_write(88 * WIDTH + 3 * 8 - 1, c"\x02\x07\x15".to_bytes_with_nul());
-        video_draw_robot_i32(88 * WIDTH + 2 * 8, &CODES_SPRITE[0], 1);
+        video_draw_robot(88 * WIDTH + 2 * 8, &CODES_SPRITE[0], 1);
         video_write(88 * WIDTH + 6 * 8 - 1, c"\x15".to_bytes_with_nul());
-        video_draw_robot_i32(88 * WIDTH + 5 * 8, &CODES_SPRITE[1], 2);
+        video_draw_robot(88 * WIDTH + 5 * 8, &CODES_SPRITE[1], 2);
         video_write(88 * WIDTH + 9 * 8 - 1, c"\x15".to_bytes_with_nul());
-        video_draw_robot_i32(88 * WIDTH + 8 * 8, &CODES_SPRITE[2], 3);
+        video_draw_robot(88 * WIDTH + 8 * 8, &CODES_SPRITE[2], 3);
         video_write(88 * WIDTH + 12 * 8 - 1, c"\x15".to_bytes_with_nul());
-        video_draw_robot_i32(88 * WIDTH + 11 * 8, &CODES_SPRITE[3], 4);
+        video_draw_robot(88 * WIDTH + 11 * 8, &CODES_SPRITE[3], 4);
 
         self.get_code();
     }
@@ -197,14 +213,29 @@ static CODES_DIGIT: [i32; 180] = [
     160, 109, 112, 29, 195, 210, 141, 118, 62, 180, 141, 213, 181, 134, 138, 115, 208, 118
 ];
 
+/// Expand one 8-word card row into the 16-word raster the C original
+/// really drew: it passed `int[16]` tables where a `u16*` was expected, so
+/// the words the renderer saw were each int's low half interleaved with
+/// its (zero) high half — every odd word is blank and the card renders on
+/// every other raster line. The dead high entries of the old 16-value rows
+/// are dropped; only the low halves ever reached the screen.
+const fn interleaved(row: [u16; 8]) -> [u16; 16] {
+    let mut out = [0u16; 16];
+    let mut i = 0;
+    while i < 8 {
+        out[2 * i] = row[i];
+        i += 1;
+    }
+    out
+}
+
 #[rustfmt::skip]
-const CODES_SPRITE: [[i32; 16]; 4] =
-    [
-        [ 32766, 49923, 49149, 49149, 65533, 65533, 65533, 63997, 61951, 63999, 63999, 63999, 63997, 63997, 65531, 32766 ],
-    [ 32766, 50947, 49149, 49149, 65533, 65533, 65533, 61951, 60671, 64767, 63999, 62463, 59391, 57597, 65523, 32766 ],
-    [ 32766, 50691, 49149, 49149, 49149, 65533, 65535, 61951, 60671, 64767, 61951, 64767, 60671, 61949, 65511, 32766 ],
-    [ 32766, 50691, 49149, 49149, 49149, 49151, 65535, 65023, 63999, 61951, 59903, 57599, 63999, 63997, 65435, 32766 ]
-    ];
+const CODES_SPRITE: [[u16; 16]; 4] = [
+    interleaved([32766, 49923, 49149, 49149, 65533, 65533, 65533, 63997]),
+    interleaved([32766, 50947, 49149, 49149, 65533, 65533, 65533, 61951]),
+    interleaved([32766, 50691, 49149, 49149, 49149, 65533, 65535, 61951]),
+    interleaved([32766, 50691, 49149, 49149, 49149, 49151, 65535, 65023]),
+];
 
 // Wire layout of `cell`, consumed by video_write's control-byte grammar:
 // [paper ctrl, paper arg, ink ctrl, ink arg, block glyph, block glyph,
@@ -216,10 +247,9 @@ const CELL_PAPER_ARG: usize = 1;
 const CELL_INK_CTRL: usize = 2;
 const CELL_INK_ARG: usize = 3;
 
-fn draw_cursor(code: &[i32; 4], cell: &mut [u8; 7], pos: i32) {
+fn draw_cursor(code: &[u8; 4], cell: &mut [u8; 7], pos: u8) {
     let pixel = 88 * WIDTH + 16 * 8;
-    cell[CELL_PAPER_ARG] = u8::try_from(code[usize::try_from(pos).expect("cursor pos 0..=3")])
-        .expect("code char fits u8");
-    video_write(pixel + pos * 24, &cell[..]);
-    video_write(pixel + 8 * WIDTH + pos * 24, &cell[..]);
+    cell[CELL_PAPER_ARG] = code[usize::from(pos)];
+    video_write(pixel + i32::from(pos) * 24, &cell[..]);
+    video_write(pixel + 8 * WIDTH + i32::from(pos) * 24, &cell[..]);
 }
