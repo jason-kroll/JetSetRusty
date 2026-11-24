@@ -15,7 +15,7 @@ const B_WILLY: u8 = 4;
 /// The `point` half of a pixel: the B_* flag bitfield (level ink, robot
 /// ink, Willy), kept separate from the palette `ink`. Same bits as C's
 /// `pixel.point`; the flag constants stay private to this module.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PixelFlags(u8);
 
 impl PixelFlags {
@@ -465,9 +465,12 @@ pub(crate) fn video_draw_miner(pos: i32, line: &[u16; 16], level: i32) -> bool {
 
 // robots.c needs this
 pub(crate) fn video_draw_robot(pos: i32, line: &[u16; 16], ink: u8) {
-    let mut pos = pos + 15;
-
     let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned"); // WARN: Lock!
+    video_draw_robot_inner(&mut pixels, pos, line, ink);
+}
+
+pub(crate) fn video_draw_robot_inner(pixels: &mut [Pixel], pos: i32, line: &[u16; 16], ink: u8) {
+    let mut pos = pos + 15;
 
     for &word in line {
         for bit in 0..16 {
@@ -496,10 +499,19 @@ pub(crate) fn video_draw_robot_i32(pos: i32, line: &[i32; 16], ink: u8) {
 }
 
 pub(crate) fn video_draw_sprite(pos: i32, line: &[u16; 16], paper: u8, ink: u8) {
+    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned"); // WARN: Lock!
+    video_draw_sprite_inner(&mut pixels, pos, line, paper, ink);
+}
+
+pub(crate) fn video_draw_sprite_inner(
+    pixels: &mut [Pixel],
+    pos: i32,
+    line: &[u16; 16],
+    paper: u8,
+    ink: u8,
+) {
     let colour = [paper, ink];
     let mut pos = pos + 15;
-
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned"); // WARN: Lock!
 
     for &word in line {
         for bit in 0..16 {
@@ -629,4 +641,57 @@ pub(crate) fn video_write(pos: i32, text: &[u8]) {
     }
 
     TEXT_INK.with(|t| t.set(ink));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch() -> Vec<Pixel> {
+        vec![
+            Pixel {
+                ink: 0,
+                flags: PixelFlags::EMPTY,
+            };
+            WIDTH as usize * HEIGHT as usize
+        ]
+    }
+
+    #[test]
+    fn draw_robot_inner_sets_robot_level_flags_and_ink_on_set_bits_only() {
+        let mut pixels = scratch();
+        let mut line = [0u16; 16];
+        line[0] = 0b01; // bit 0 set on raster line 0
+        video_draw_robot_inner(&mut pixels, 100, &line, 0x5);
+
+        // A set bit lands at pos + 15 - bit with ROBOT | LEVEL and the ink.
+        let set = buf_index(100 + 15);
+        assert!(
+            pixels[set]
+                .flags
+                .contains(PixelFlags::ROBOT | PixelFlags::LEVEL)
+        );
+        assert_eq!(pixels[set].ink, 0x5);
+        // A clear bit leaves the pixel untouched.
+        let clear = buf_index(100 + 14);
+        assert_eq!(pixels[clear].flags, PixelFlags::EMPTY);
+        assert_eq!(pixels[clear].ink, 0);
+    }
+
+    #[test]
+    fn draw_sprite_inner_picks_flags_and_colour_per_bit() {
+        let mut pixels = scratch();
+        let mut line = [0u16; 16];
+        line[0] = 0b01; // bit 0 set on raster line 0
+        video_draw_sprite_inner(&mut pixels, 100, &line, 0x1, 0x7);
+
+        // Set bit: flags = the bit value (B_LEVEL), ink colour.
+        let set = buf_index(100 + 15);
+        assert_eq!(pixels[set].flags, PixelFlags::LEVEL);
+        assert_eq!(pixels[set].ink, 0x7);
+        // Clear bit: flags cleared, paper colour.
+        let clear = buf_index(100 + 14);
+        assert_eq!(pixels[clear].flags, PixelFlags::EMPTY);
+        assert_eq!(pixels[clear].ink, 0x1);
+    }
 }
