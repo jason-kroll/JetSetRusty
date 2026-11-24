@@ -1561,6 +1561,9 @@ mod tests {
         assert_eq!(blanked[0].draw, Draw::Nothing);
         assert_eq!(blanked[1].move_, Move::Nothing);
         assert_eq!(blanked[1].draw, Draw::Nothing);
+        // Room 35's slot 2 is already NOROBOT, so this tail check cannot
+        // distinguish over-blanking slot 2 specifically; it still pins the
+        // remaining six slots verbatim.
         assert_eq!(blanked[2..], original[2..]);
 
         // Not yet Maria: the row comes back verbatim, layer robots intact.
