@@ -1340,23 +1340,23 @@ pub(crate) fn robots_drawer() {
     });
 }
 
-pub(crate) fn robots_init() {
-    ROBOT_THIS.with(|robots| {
-        let mut robots = robots.borrow_mut();
-        *robots = ROBOT_START
-            [usize::try_from(GAME_STATE.level.load(Ordering::Relaxed)).expect("level 0..59")];
-
-        // Once Maria has been dealt with, the Master Bedroom robots (her two
-        // colour layers) are gone.
-        if GAME_STATE.level.load(Ordering::Relaxed) == MASTERBEDROOM
-            && GAME_STATE.mode() == GameMode::Maria
-        {
-            for robot in &mut robots[..2] {
-                robot.move_ = Move::Nothing;
-                robot.draw = Draw::Nothing;
-            }
+fn robots_for(level: i32, maria_done: bool) -> [Robot; 8] {
+    let mut robots = ROBOT_START[usize::try_from(level).expect("level 0..59")];
+    // Once Maria has been dealt with, the Master Bedroom robots (her two
+    // colour layers) are gone.
+    if level == MASTERBEDROOM && maria_done {
+        for robot in &mut robots[..2] {
+            robot.move_ = Move::Nothing;
+            robot.draw = Draw::Nothing;
         }
-    });
+    }
+    robots
+}
+
+pub(crate) fn robots_init() {
+    let level = GAME_STATE.level.load(Ordering::Relaxed);
+    let maria_done = GAME_STATE.mode() == GameMode::Maria;
+    ROBOT_THIS.with(|robots| *robots.borrow_mut() = robots_for(level, maria_done));
 }
 
 pub(crate) fn robots_flush() {
@@ -1548,6 +1548,41 @@ mod tests {
         assert!(!arrow_step_right(&mut r)); // 255 -> 256 wraps to 0, no fire
         assert_eq!(r.max, 0);
         assert_eq!(r.min, 0);
+    }
+
+    #[test]
+    fn robots_for_blanks_only_master_bedroom_slots_0_and_1() {
+        let master = usize::try_from(MASTERBEDROOM).expect("MASTERBEDROOM fits usize");
+        let original = ROBOT_START[master];
+
+        // Maria mode: her two colour layers are blanked, the rest is verbatim.
+        let blanked = robots_for(MASTERBEDROOM, true);
+        assert_eq!(blanked[0].move_, Move::Nothing);
+        assert_eq!(blanked[0].draw, Draw::Nothing);
+        assert_eq!(blanked[1].move_, Move::Nothing);
+        assert_eq!(blanked[1].draw, Draw::Nothing);
+        assert_eq!(blanked[2..], original[2..]);
+
+        // Not yet Maria: the row comes back verbatim, layer robots intact.
+        let intact = robots_for(MASTERBEDROOM, false);
+        assert_eq!(intact, original);
+        assert_eq!(intact[0].move_, Move::Maria);
+
+        // Maria done but another room: nothing is blanked (room 33's slot 0
+        // is a Left walker).
+        let other = robots_for(33, true);
+        assert_eq!(
+            other,
+            ROBOT_START[usize::try_from(33).expect("33 fits usize")]
+        );
+        assert_eq!(other[0].move_, Move::Left);
+    }
+
+    #[test]
+    fn robots_for_returns_plain_room_rows_verbatim() {
+        let robots = robots_for(0, false);
+        assert_eq!(robots, ROBOT_START[0]);
+        assert_eq!(robots[2].move_, Move::Down); // room 0 slot 2 is a real robot
     }
 
     #[test]
