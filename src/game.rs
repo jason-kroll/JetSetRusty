@@ -458,8 +458,11 @@ pub(crate) fn game_game_reset() {
     // gameClockTicks = 0
     game.clock_ticks.store(0, Ordering::Relaxed);
 
-    // gamePaused = 0
+    // gamePaused = 0 (both halves of the old combined int, for exact
+    // reset-state parity: the Pause phase's sole entry re-seeds the
+    // counter to 1 anyway)
     game.paused.store(false, Ordering::Relaxed);
+    game.pause_anim.store(0, Ordering::Relaxed);
 
     // miner_set_seq(0, 20)
     miner_set_seq(0, 20);
