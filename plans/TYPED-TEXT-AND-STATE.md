@@ -17,8 +17,9 @@ FNV-1a hashes) against `tests/golden/*.hashes`.
 
 ## Premise check (run first, at your execution HEAD)
 
-All line numbers below were measured at `1b1ac70` (2026-11-24). Re-measure
-before each phase — if a number moved, trust the tree, not this file:
+All line numbers below were measured at the 2026-11-24 tip of main.
+Re-measure before each phase — if a number moved, trust the tree, not
+this file:
 
 - Text poke sites: `grep -n 'text\[\|borrow_mut()\[' src/loader.rs src/title.rs src/gameover.rs src/game.rs src/codes.rs`
 - Grammar re-implementations: `grep -n 'fn text_code\|fn find_string_end\|while i < text.len()' src/video.rs`
@@ -197,34 +198,36 @@ the commit list.
 
 All seven phases landed locally, gates green after every commit, goldens
 byte-identical throughout except the deliberate phase-7 follow-up below
-(`3113085`, which regenerated only `tests/golden/idle.hashes`):
+(`4c087f7`, which regenerated only `tests/golden/idle.hashes`; hashes in
+this block are point-in-time as of the block's last update — the tree is
+authoritative):
 
-- Phase 1 `4f4dc08` — one text-grammar owner (TextToken/text_tokens; the
+- Phase 1 `cd4be83` — one text-grammar owner (TextToken/text_tokens; the
   reviewer proved token-stream equivalence over all 97,656 strings of
   length 0–7 over the control/glyph alphabet).
-- Phase 2 `11ad649` — named slot consts across loader/title/gameover/
+- Phase 2 `c1e1e62` — named slot consts across loader/title/gameover/
   game/codes; scroll_text_inks returns its counter; the codes cell[1]
   mystery settled (the code digit rides the paper-arg slot).
-- Phase 3 `abf8763` — ClockTime with tick_minute returning the pm→am
+- Phase 3 `57dcb4e` — ClockTime with tick_minute returning the pm→am
   flip; gameover queue condition preserved.
-- Phase 4 `44981ea` — gamePaused split into paused/pause_anim with
+- Phase 4 `b458bc7` — gamePaused split into paused/pause_anim with
   PAUSE_ANIM_WRAP; the one asymmetry (reset no longer clears the anim
   counter) proven unobservable — the Pause phase's sole entry resets it.
-- Phase 5 `0e3af07` — ROPE as a thread-local RefCell, SwingDir enum,
+- Phase 5 `8528b4a` — ROPE as a thread-local RefCell, SwingDir enum,
   step_sign truth-table-proven equal to the xor-indexed ROPE_MOVE; the
   reviewer's two nits (const init, indent) folded in via amend.
-- Phase 6 `3fd66e0` — FrameAnim { toggle: u8, index: i32, mask: u8 }.
+- Phase 6 `41e53ff` — FrameAnim { toggle: u8, index: i32, mask: u8 }.
   Deliberate deviation from the sketch, both behavior-forcing and
   reviewer-verified: toggle is u8 not bool (the table's fUpdate: 2 rows
   animate every tick — 2 and 3 are both nonzero — a bool would halve
   55 rows' rate), and index stays i32 not u8 (vertical walkers increment
   it unbounded; u8 would overflow-panic within ~4s of play and inside
   the 500-frame sweeps).
-- Phase 7 `e8236e6` — Attempt/CodesKey enums, [u8; 4] code, u8 pos;
+- Phase 7 `7b6c8ec` — Attempt/CodesKey enums, [u8; 4] code, u8 pos;
   video_draw_robot_i32 deleted. Deliberate deviation from the Option<u8>
   sketch: C's codesKey had three states (0 idle, -1 get_code's one-shot
   cursor redraw, 1..=4 pressed), so key is a three-variant CodesKey enum.
-  Follow-up `3113085` — the phase-7 interleave comment claimed the C
+  Follow-up `4c087f7` — the phase-7 interleave comment claimed the C
   original interleaved int[16] halves; the C original actually declares
   u16 codesSprite[4][16] and draws all 16 words as 16 raster rows
   (codes.c:38-44, video.c:397-418), so CODES_SPRITE is now the verbatim

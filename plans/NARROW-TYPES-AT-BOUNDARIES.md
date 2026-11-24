@@ -256,5 +256,6 @@ denying `unwrap_used`), and every `as` left in `src/` is a documented
 deliberate residual (see NARROW-TYPES-RESIDUAL.md, `53b4172` / `294295b` /
 `df82ce7` / `c59d646`). Boundary signatures landed, e.g.
 `system_set_pixel(pos: usize, index: u8)` (`src/game_main.rs:300`),
-`buf_index(pos: i32) -> usize` (`src/video.rs:315`), `ROPE.ink: AtomicU8`
-(`src/rope.rs:132`). All gates green; goldens byte-identical throughout.
+`buf_index(pos: i32) -> usize` (`src/video.rs:315`), `ROPE.ink` as a plain
+`u8` field of the thread-local `RopeState` (`src/rope.rs:154-162`, after the
+rope rewrite). All gates green; goldens byte-identical throughout.
