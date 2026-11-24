@@ -7,6 +7,7 @@ use crate::video::{
     video_draw_sprite, video_pixel_fill, video_pixel_paper_fill, video_write_large,
 };
 use std::cell::{Cell, RefCell};
+use std::thread::LocalKey;
 
 static PLINTH_SPRITE: [u16; 16] = [
     14316, 30702, 0, 28662, 61431, 61431, 54619, 56251, 54619, 57339, 60791, 61175, 28022, 0,
@@ -56,7 +57,7 @@ pub(crate) fn gameover_drawer() {
 const INK_ARG_BASE: usize = 3;
 const INK_ARG_STRIDE: usize = 4;
 
-fn scroll_text_inks(text: &'static std::thread::LocalKey<RefCell<[u8; 18]>>, base: i32) -> i32 {
+fn scroll_text_inks(text: &'static LocalKey<RefCell<[u8; 18]>>, base: i32) -> i32 {
     let mut next = base;
     for i in 0..4 {
         let slot = INK_ARG_BASE + INK_ARG_STRIDE * i;
