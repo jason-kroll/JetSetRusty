@@ -4,13 +4,13 @@
 //! libc's sequence for a given seed; the test below pins reference vectors
 //! captured from the real libc rand() (glibc 2.36, x86-64).
 
-use std::cell::RefCell;
+use crate::game::GAME_STATE;
 
 // glibc random_r.c: TYPE_3 has degree 31, separation 3.
 const DEG: usize = 31;
 const SEP: usize = 3;
 
-struct GlibcRand {
+pub(crate) struct GlibcRand {
     state: [i32; DEG],
     f: usize, // fptr
     r: usize, // rptr
@@ -18,7 +18,7 @@ struct GlibcRand {
 
 impl GlibcRand {
     // glibc treats rand() before srand() as srand(1).
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut r = GlibcRand {
             state: [0; DEG],
             f: SEP,
@@ -79,18 +79,22 @@ impl GlibcRand {
     }
 }
 
-thread_local! {
-    static RNG: RefCell<GlibcRand> = RefCell::new(GlibcRand::new());
-}
-
 /// libc srand(): seed the generator. Main thread only (all game code runs there).
 pub(crate) fn srand(seed: u32) {
-    RNG.with(|r| r.borrow_mut().srand(seed));
+    GAME_STATE
+        .rng
+        .lock()
+        .expect("GAME_STATE.rng lock poisoned")
+        .srand(seed);
 }
 
 /// libc rand(): next pseudo-random value in [0, 2^31).
 pub(crate) fn rand() -> i32 {
-    RNG.with(|r| r.borrow_mut().rand())
+    GAME_STATE
+        .rng
+        .lock()
+        .expect("GAME_STATE.rng lock poisoned")
+        .rand()
 }
 
 #[cfg(test)]

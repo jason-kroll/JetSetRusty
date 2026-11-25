@@ -1,8 +1,7 @@
-use crate::audio::{
-    AUDIO_PAN_X, MusicScore, Sfx, audio_music, audio_music_clock, audio_play, audio_sfx,
-};
+use crate::audio::{MusicScore, Sfx, audio_music, audio_music_clock, audio_play, audio_sfx};
 use crate::levels::{level_dir, level_drawer, level_set_border, level_ticker};
 use crate::misc::Timer;
+use crate::rng::GlibcRand;
 use crate::rope;
 use crate::video::{
     video_cycle_colours, video_pixel_ink_fill, video_pixel_paper_fill, video_write_large,
@@ -14,7 +13,7 @@ use crate::cheat::{CheatHandler, cheat_code_entry, cheat_handler, cheat_level_se
 use crate::dispatch::{
     GameOverPhase, GamePhase, Pending, Screen, TitlePhase, queue_pending, set_screen,
 };
-use crate::game_main::{GAME_INPUT, TICKRATE, system_border};
+use crate::game_main::{TICKRATE, system_border};
 use crate::levels::level_init;
 use crate::miner::{
     miner_draw_sprite, miner_drawer, miner_inc_seq, miner_save, miner_set_seq, miner_ticker,
@@ -135,6 +134,8 @@ pub(crate) struct GameState {
     pub(crate) cheat_enabled: AtomicBool,
     pub(crate) clock_ticks: AtomicI32,
     pub(crate) frame: AtomicBool,
+    // The loader/title flash flag (was the VIDEO_FLASH thread-local)
+    pub(crate) flash: AtomicBool,
     // Paused state, split from C's triple-duty `gamePaused` int: the flag,
     // plus the pause-screen attract animation counter, which advances one
     // per paused frame and wraps at PAUSE_ANIM_WRAP.
@@ -151,12 +152,20 @@ pub(crate) struct GameState {
     // GameMode discriminant, written only by set_mode; the field is private
     // to force the typed accessors (mode()/set_mode()) on every user.
     mode: AtomicU8,
+    // Current input key as a Key discriminant (was the GAME_INPUT
+    // thread-local); private like mode, with input()/set_input() accessors.
+    input: AtomicU8,
     pub(crate) music: AtomicBool,
+    // SFX stereo position (was the AUDIO_PAN_X thread-local); main-thread
+    // only, consumed at SFX start under the AUDIO_STATE lock.
+    pub(crate) audio_pan_x: AtomicI32,
     pub(crate) score_items: AtomicU8,
 
     // Less frequent, needs interior mutability, mutex-protected fields (more expensive)
     pub(crate) score_clock: Mutex<ClockTime>,
     pub(crate) timer: Mutex<Timer>,
+    // The libc rand()/srand() generator (was the RNG thread-local in rng.rs)
+    pub(crate) rng: Mutex<GlibcRand>,
 }
 
 /// The status-bar clock — C's `gameScoreClock[3]` (minutes, hours, am/pm)
@@ -214,6 +223,7 @@ pub(crate) static GAME_STATE: LazyLock<GameState> = LazyLock::new(|| GameState {
     cheat_enabled: AtomicBool::new(false),
     clock_ticks: AtomicI32::new(0),
     frame: AtomicBool::new(false),
+    flash: AtomicBool::new(false),
     paused: AtomicBool::new(false),
     pause_anim: AtomicU8::new(0),
     inactivity_timer: AtomicI32::new(0),
@@ -224,11 +234,14 @@ pub(crate) static GAME_STATE: LazyLock<GameState> = LazyLock::new(|| GameState {
     miner_attr_split: AtomicI32::new(6),
     miner_willy_rope: AtomicI32::new(0),
     mode: AtomicU8::new(GameMode::Normal as u8),
+    input: AtomicU8::new(Key::None as u8),
     // C: `int gameMusic = MUS_PLAY;` — music on by default.
     music: AtomicBool::new(true),
+    audio_pan_x: AtomicI32::new(0),
     score_items: AtomicU8::new(0),
     score_clock: Mutex::new(ClockTime::default()), // 7:00 AM
     timer: Mutex::new(Timer::default()),
+    rng: Mutex::new(GlibcRand::new()),
 });
 
 // Typed accessors over the mode byte — the end of C's `gameMode = GM_MARIA`
@@ -241,6 +254,14 @@ impl GameState {
 
     pub(crate) fn set_mode(&self, m: GameMode) {
         self.mode.store(m as u8, Ordering::Relaxed);
+    }
+
+    pub(crate) fn input(&self) -> Key {
+        Key::from_u8(self.input.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn set_input(&self, k: Key) {
+        self.input.store(k.to_u8(), Ordering::Relaxed);
     }
 }
 
@@ -336,7 +357,7 @@ pub(crate) fn do_game_responder() {
 
     game.inactivity_timer.store(0, Ordering::Relaxed);
 
-    match GAME_INPUT.with(Cell::get) {
+    match game.input() {
         Key::Pause => game_pause(!game.paused.load(Ordering::Relaxed)),
         Key::Mute => {
             let new_music = !game.music.load(Ordering::Relaxed);
@@ -657,7 +678,7 @@ pub(crate) fn game_got_item(pan_x: i32) {
     }
 
     // audio_pan_x = minerWilly.x (passed in; the caller holds the miner lock)
-    AUDIO_PAN_X.with(|c| c.set(pan_x));
+    GAME_STATE.audio_pan_x.store(pan_x, Ordering::Relaxed);
 
     audio_sfx(Sfx::Item);
 }

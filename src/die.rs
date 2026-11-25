@@ -1,4 +1,4 @@
-use crate::audio::{AUDIO_PAN_X, Sfx, audio_reduce_music_speed, audio_sfx};
+use crate::audio::{Sfx, audio_reduce_music_speed, audio_sfx};
 use crate::common::WIDTH;
 use crate::dispatch::{
     DiePhase, GameOverPhase, GamePhase, Pending, Screen, queue_pending, set_screen,
@@ -64,7 +64,7 @@ pub(crate) fn die_init() {
         .miner
         .lock()
         .expect("GAME_STATE.miner lock poisoned");
-    AUDIO_PAN_X.with(|c| c.set(miner.x));
+    GAME_STATE.audio_pan_x.store(miner.x, Ordering::Relaxed);
     drop(miner);
     audio_sfx(Sfx::Die);
     set_screen(Screen::Die(DiePhase::Anim));

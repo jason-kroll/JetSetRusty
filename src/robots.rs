@@ -10,7 +10,7 @@
 // robots.c and nothing else referenced it, so after this port it is
 // Rust-private: no `#[repr(C)]`, no `#[no_mangle]` globals.
 
-use crate::audio::{AUDIO_PAN_X, Sfx, audio_sfx};
+use crate::audio::{Sfx, audio_sfx};
 use crate::common::WIDTH;
 use crate::game::{GAME_STATE, GameMode, LIVES, MASTERBEDROOM, Miner};
 use crate::video::{video_draw_arrow, video_draw_robot, video_draw_sprite};
@@ -1305,14 +1305,14 @@ fn arrow_step_right(robot: &mut Robot) -> bool {
 
 fn do_move_arrow_left(robot: &mut Robot) {
     if arrow_step_left(robot) {
-        AUDIO_PAN_X.with(|c| c.set(256));
+        GAME_STATE.audio_pan_x.store(256, Ordering::Relaxed);
         audio_sfx(Sfx::Arrow);
     }
 }
 
 fn do_move_arrow_right(robot: &mut Robot) {
     if arrow_step_right(robot) {
-        AUDIO_PAN_X.with(|c| c.set(0));
+        GAME_STATE.audio_pan_x.store(0, Ordering::Relaxed);
         audio_sfx(Sfx::Arrow);
     }
 }

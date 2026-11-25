@@ -1,5 +1,5 @@
+use crate::game::GAME_STATE;
 use crate::misc::{Timer, timer_set, timer_update};
-use std::cell::Cell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -252,13 +252,10 @@ static SFX_PITCH: [&[i32]; 6] = [
 // lockstep on the main thread, so locking is uncontended there and the output
 // stays deterministic. audio_music_playing is also polled by the loader/title
 // screens on the main thread, so it stays a plain atomic; audio_pan_x is only
-// ever touched on the main thread, so it is a thread-local Cell.
+// ever touched on the main thread, so it lives in GAME_STATE as a plain
+// atomic (the audio callback thread never touches GAME_STATE).
 
 static AUDIO_MUSIC_PLAYING: AtomicBool = AtomicBool::new(false); // MUS_STOP
-
-thread_local! {
-    pub(crate) static AUDIO_PAN_X: Cell<i32> = const { Cell::new(0) };
-}
 
 pub(crate) fn audio_music_playing() -> bool {
     AUDIO_MUSIC_PLAYING.load(Ordering::Relaxed)
@@ -459,7 +456,7 @@ pub(crate) fn audio_willy_sfx(note: i32, length: i32) {
     s.sfx[0].clock = s.sfx_clock;
     channel_pan(
         &mut s.channels[ch],
-        usize::try_from(AUDIO_PAN_X.with(Cell::get)).expect("pan >= 0"),
+        usize::try_from(GAME_STATE.audio_pan_x.load(Ordering::Relaxed)).expect("pan >= 0"),
     );
     s.sfx[0].length = length;
     s.sfx[0].handler = Some(SfxHandler::Willy);
@@ -484,7 +481,7 @@ fn begin_sfx(
 
 pub(crate) fn audio_sfx(sfx: Sfx) {
     let mut s = AUDIO_STATE.lock().expect("AUDIO_STATE lock poisoned");
-    let pan = AUDIO_PAN_X.with(Cell::get);
+    let pan = GAME_STATE.audio_pan_x.load(Ordering::Relaxed);
 
     let target_slot = if sfx == Sfx::Gameover || sfx == Sfx::Die {
         // Schedule channels 0 and 1 to stop; don't call immediately.

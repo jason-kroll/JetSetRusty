@@ -2,14 +2,14 @@ use crate::audio::{MusicScore, audio_music, audio_music_playing};
 use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{GamePhase, Pending, Screen, TitlePhase, queue_pending, set_screen};
 use crate::game::{GAME_STATE, GameMode, game_draw_status, game_game_reset};
-use crate::game_main::{GAME_INPUT, VIDEO_FLASH, do_quit, system_border, system_is_joy_fire};
+use crate::game_main::{do_quit, system_border, system_is_joy_fire};
 use crate::levels::{level_item_count, level_restore_items};
 use crate::miner::miner_init;
 use crate::robots::robots_draw_cheat;
 use crate::video::{
     tile_2_pixel, video_cycle_colours, video_pixel_fill, video_write, video_write_large,
 };
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 
 const THEBATHROOM: i32 = 33;
@@ -88,7 +88,7 @@ pub(crate) fn do_title_ticker() {
     if audio_music_playing() {
         TITLE_FX.with(|fx| {
             let mut fx = fx.borrow_mut();
-            if VIDEO_FLASH.with(Cell::get) {
+            if GAME_STATE.flash.load(Ordering::Relaxed) {
                 fx.text_jsw[PAPER_ARG_SLOT] = b'\x0b';
                 fx.text_jsw[INK_ARG_SLOT] = b'\x02';
             } else {
@@ -148,9 +148,9 @@ pub(crate) fn do_title_drawer() {
 
 pub(crate) fn do_title_responder() {
     // Upstream 69070b9: joystick fire starts the game like Enter.
-    if GAME_INPUT.with(Cell::get) == Key::Enter || system_is_joy_fire() {
+    if GAME_STATE.input() == Key::Enter || system_is_joy_fire() {
         queue_pending(Pending::StartGame);
-    } else if GAME_INPUT.with(Cell::get) == Key::Escape {
+    } else if GAME_STATE.input() == Key::Escape {
         do_quit();
     }
 }

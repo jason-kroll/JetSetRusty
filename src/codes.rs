@@ -3,10 +3,12 @@
 use crate::common::Key::{Enter, Escape, K1, K2, K3, K4};
 use crate::common::{HEIGHT, WIDTH};
 use crate::dispatch::{Pending, Screen, TitlePhase, queue_pending};
-use crate::game_main::{GAME_INPUT, VIDEO_FLASH, do_quit, system_border, system_rnd};
+use crate::game::GAME_STATE;
+use crate::game_main::{do_quit, system_border, system_rnd};
 
 use crate::video::{video_draw_robot, video_pixel_fill, video_write, video_write_large};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
+use std::sync::atomic::Ordering::Relaxed;
 
 thread_local! {
     static CODES_STATE: RefCell<CodesState> = const { RefCell::new(CodesState::new()) };
@@ -114,7 +116,7 @@ impl CodesState {
     }
 
     fn do_codes_ticker(&mut self) {
-        if VIDEO_FLASH.with(Cell::get) {
+        if GAME_STATE.flash.load(Relaxed) {
             self.cell[CELL_PAPER_CTRL] = 0x02;
             self.cell[CELL_INK_CTRL] = 0x01;
         } else {
@@ -134,7 +136,7 @@ impl CodesState {
 
     // b"" byte-string literals carry the interior nul bytes these control strings need
     fn do_codes_responder(&mut self) {
-        match GAME_INPUT.with(Cell::get) {
+        match GAME_STATE.input() {
             K1 => self.key = CodesKey::Digit(1), // blue
             K2 => self.key = CodesKey::Digit(2), // red
             K3 => self.key = CodesKey::Digit(3), // magenta

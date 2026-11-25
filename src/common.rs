@@ -62,6 +62,66 @@ pub(crate) enum Key {
 }
 
 impl Key {
+    /// The C KEY_* numeric value, for GAME_STATE.input's AtomicU8.
+    pub(crate) fn to_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Inverse of `to_u8`. GAME_STATE.input is written only via
+    /// `GameState::set_input` with a real Key, so a foreign byte means the
+    /// setter was bypassed; fail loudly like GameMode::from_u8.
+    pub(crate) fn from_u8(v: u8) -> Key {
+        const KEYS_0_TO_35: [Key; 36] = [
+            Key::Left,
+            Key::Right,
+            Key::Jump,
+            Key::Enter,
+            Key::LShift,
+            Key::RShift,
+            Key::K1,
+            Key::K2,
+            Key::K3,
+            Key::K4,
+            Key::K5,
+            Key::K6,
+            Key::K7,
+            Key::K8,
+            Key::K9,
+            Key::K0,
+            Key::A,
+            Key::B,
+            Key::C,
+            Key::D,
+            Key::E,
+            Key::F,
+            Key::G,
+            Key::H,
+            Key::I,
+            Key::J,
+            Key::K,
+            Key::L,
+            Key::M,
+            Key::N,
+            Key::O,
+            Key::P,
+            Key::Q,
+            Key::R,
+            Key::S,
+            Key::T,
+        ];
+        match v {
+            0..=35 => KEYS_0_TO_35[usize::from(v)],
+            38 => Key::W,
+            40 => Key::Y,
+            42 => Key::Escape,
+            43 => Key::Pause,
+            44 => Key::Mute,
+            45 => Key::Else,
+            46 => Key::None,
+            _ => unreachable!("GAME_STATE.input stores Key discriminants 0..=46 only"),
+        }
+    }
+
     /// The lowercase ASCII byte this letter key names, or `None` for every
     /// non-letter key. Cheat code-word matching goes through this.
     pub(crate) fn letter(self) -> Option<u8> {
@@ -133,6 +193,58 @@ mod tests {
         // KEY_ESCAPE value instead of sitting at 36.
         assert_eq!(Key::Escape as i32, 42);
         assert_eq!(Key::None as i32, 46); // C's KEY_QUIT (45) has no variant
+    }
+
+    #[test]
+    fn key_u8_round_trips_every_variant() {
+        const ALL: [Key; 43] = [
+            Key::Left,
+            Key::Right,
+            Key::Jump,
+            Key::Enter,
+            Key::LShift,
+            Key::RShift,
+            Key::K1,
+            Key::K2,
+            Key::K3,
+            Key::K4,
+            Key::K5,
+            Key::K6,
+            Key::K7,
+            Key::K8,
+            Key::K9,
+            Key::K0,
+            Key::A,
+            Key::B,
+            Key::C,
+            Key::D,
+            Key::E,
+            Key::F,
+            Key::G,
+            Key::H,
+            Key::I,
+            Key::J,
+            Key::K,
+            Key::L,
+            Key::M,
+            Key::N,
+            Key::O,
+            Key::P,
+            Key::Q,
+            Key::R,
+            Key::S,
+            Key::T,
+            Key::W,
+            Key::Y,
+            Key::Escape,
+            Key::Pause,
+            Key::Mute,
+            Key::Else,
+            Key::None,
+        ];
+        for k in ALL {
+            assert_eq!(Key::from_u8(k.to_u8()), k);
+        }
     }
 
     #[test]
