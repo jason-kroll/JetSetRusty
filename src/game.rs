@@ -152,13 +152,7 @@ pub(crate) struct GameState {
     // GameMode discriminant, written only by set_mode; the field is private
     // to force the typed accessors (mode()/set_mode()) on every user.
     mode: AtomicU8,
-    // Current input key as a Key discriminant (was the GAME_INPUT
-    // thread-local); private like mode, with input()/set_input() accessors.
-    input: AtomicU8,
     pub(crate) music: AtomicBool,
-    // SFX stereo position (was the AUDIO_PAN_X thread-local); main-thread
-    // only, consumed at SFX start under the AUDIO_STATE lock.
-    pub(crate) audio_pan_x: AtomicI32,
     pub(crate) score_items: AtomicU8,
 
     // Less frequent, needs interior mutability, mutex-protected fields (more expensive)
@@ -234,10 +228,8 @@ pub(crate) static GAME_STATE: LazyLock<GameState> = LazyLock::new(|| GameState {
     miner_attr_split: AtomicI32::new(6),
     miner_willy_rope: AtomicI32::new(0),
     mode: AtomicU8::new(GameMode::Normal as u8),
-    input: AtomicU8::new(Key::None as u8),
     // C: `int gameMusic = MUS_PLAY;` — music on by default.
     music: AtomicBool::new(true),
-    audio_pan_x: AtomicI32::new(0),
     score_items: AtomicU8::new(0),
     score_clock: Mutex::new(ClockTime::default()), // 7:00 AM
     timer: Mutex::new(Timer::default()),
@@ -254,14 +246,6 @@ impl GameState {
 
     pub(crate) fn set_mode(&self, m: GameMode) {
         self.mode.store(m as u8, Ordering::Relaxed);
-    }
-
-    pub(crate) fn input(&self) -> Key {
-        Key::from_u8(self.input.load(Ordering::Relaxed))
-    }
-
-    pub(crate) fn set_input(&self, k: Key) {
-        self.input.store(k.to_u8(), Ordering::Relaxed);
     }
 }
 
@@ -352,12 +336,12 @@ pub(crate) fn game_pause(state: bool) {
     }
 }
 
-pub(crate) fn do_game_responder() {
+pub(crate) fn do_game_responder(key: Key) {
     let game = &*GAME_STATE;
 
     game.inactivity_timer.store(0, Ordering::Relaxed);
 
-    match game.input() {
+    match key {
         Key::Pause => game_pause(!game.paused.load(Ordering::Relaxed)),
         Key::Mute => {
             let new_music = !game.music.load(Ordering::Relaxed);
@@ -367,7 +351,7 @@ pub(crate) fn do_game_responder() {
         Key::Escape => queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init))),
         _ => match cheat_handler() {
             CheatHandler::LevelSelect => cheat_level_select(),
-            CheatHandler::CodeEntry => cheat_code_entry(),
+            CheatHandler::CodeEntry => cheat_code_entry(key),
         },
     }
 }
@@ -677,10 +661,9 @@ pub(crate) fn game_got_item(pan_x: i32) {
         game.set_mode(GameMode::Maria);
     }
 
-    // audio_pan_x = minerWilly.x (passed in; the caller holds the miner lock)
-    GAME_STATE.audio_pan_x.store(pan_x, Ordering::Relaxed);
-
-    audio_sfx(Sfx::Item);
+    // C: audioPanX = minerWilly.x; Audio_Sfx(SFX_ITEM). pan_x is passed in
+    // because the caller holds the miner lock.
+    audio_sfx(Sfx::Item, pan_x);
 }
 
 // Port of C's ClockTicker; called once per game frame from do_game_ticker.

@@ -1305,15 +1305,13 @@ fn arrow_step_right(robot: &mut Robot) -> bool {
 
 fn do_move_arrow_left(robot: &mut Robot) {
     if arrow_step_left(robot) {
-        GAME_STATE.audio_pan_x.store(256, Ordering::Relaxed);
-        audio_sfx(Sfx::Arrow);
+        audio_sfx(Sfx::Arrow, 256);
     }
 }
 
 fn do_move_arrow_right(robot: &mut Robot) {
     if arrow_step_right(robot) {
-        GAME_STATE.audio_pan_x.store(0, Ordering::Relaxed);
-        audio_sfx(Sfx::Arrow);
+        audio_sfx(Sfx::Arrow, 0);
     }
 }
 

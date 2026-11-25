@@ -60,12 +60,11 @@ pub(crate) fn die_init() {
     DIE_LEVEL.with(|c| c.set(15));
     system_border(0x0);
     video_pixel_paper_fill(0, 128 * WIDTH, 0x0);
-    let miner = GAME_STATE
+    let pan = GAME_STATE
         .miner
         .lock()
-        .expect("GAME_STATE.miner lock poisoned");
-    GAME_STATE.audio_pan_x.store(miner.x, Ordering::Relaxed);
-    drop(miner);
-    audio_sfx(Sfx::Die);
+        .expect("GAME_STATE.miner lock poisoned")
+        .x;
+    audio_sfx(Sfx::Die, pan);
     set_screen(Screen::Die(DiePhase::Anim));
 }

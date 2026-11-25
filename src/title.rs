@@ -146,11 +146,11 @@ pub(crate) fn do_title_drawer() {
     );
 }
 
-pub(crate) fn do_title_responder() {
+pub(crate) fn do_title_responder(key: Key) {
     // Upstream 69070b9: joystick fire starts the game like Enter.
-    if GAME_STATE.input() == Key::Enter || system_is_joy_fire() {
+    if key == Key::Enter || system_is_joy_fire() {
         queue_pending(Pending::StartGame);
-    } else if GAME_STATE.input() == Key::Escape {
+    } else if key == Key::Escape {
         do_quit();
     }
 }

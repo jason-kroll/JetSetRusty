@@ -123,10 +123,11 @@ use crate::audio::{audio_init, audio_output};
 
 // ---- Dispatcher state -------------------------------------------------------
 // The screen state machine lives in dispatch.rs (one Copy Dispatch in a
-// thread-local Cell). Here only gameInput/videoFlash remain: plain data,
-// main-thread only (the SDL audio callback never touches them), so
-// thread-local Cells are sound and need no unsafe. This replaces the old
-// #[no_mangle] static mut globals from the C port.
+// thread-local Cell). What remains here is platform state (event pump,
+// framebuffer, joystick, replay-held keys): main-thread only (the SDL audio
+// callback never touches it), so thread-local cells are sound and need no
+// unsafe. This replaces the old #[no_mangle] static mut globals from the C
+// port.
 // Upstream joyState[3]: [left, right, fire] (fire = any joystick button).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct JoyState {
@@ -271,10 +272,12 @@ fn map_joy_event(state: JoyState, ev: JoyEvent) -> (JoyState, Key) {
     }
 }
 
-fn apply_joy_event(ev: JoyEvent) {
+// Update the joystick state and return the one-shot input the event makes
+// (Key::Else for a button press, Key::None otherwise).
+fn apply_joy_event(ev: JoyEvent) -> Key {
     let (state, input) = map_joy_event(JOY_STATE.with(|s| s.get()), ev);
     set_joy_state(state);
-    GAME_STATE.set_input(input);
+    input
 }
 
 // Open a joystick if none is open yet (startup + hotplug), as upstream's
@@ -353,13 +356,10 @@ fn present_frame(texture: &mut Texture) {
 pub(crate) fn game_frame(timer_flash: &mut Timer, mut next_input: impl FnMut() -> Option<Key>) {
     crate::dispatch::run_pending();
     while let Some(input) = next_input() {
-        GAME_STATE.set_input(input);
-        if GAME_STATE.input() != Key::None {
-            crate::dispatch::run_responder();
+        if input != Key::None {
+            crate::dispatch::run_responder(input);
         }
     }
-    // As in live play, where the final (empty) poll leaves gameInput at None.
-    GAME_STATE.set_input(Key::None);
     crate::dispatch::run_ticker();
     crate::dispatch::run_drawer();
     // timer_flash keeps rate == 0 (25 / (TICKRATE * 8) = 25/480), so
@@ -405,20 +405,19 @@ pub(crate) fn game_running() -> bool {
     GAME_RUNNING.load(Relaxed)
 }
 
-// Poll one SDL event, update gameInput, return false when the queue is empty.
-fn system_get_event() -> bool {
-    GAME_STATE.set_input(Key::None);
-
+// Poll one SDL event: Some(key) for each event (Key::None when it is not game
+// input), None when the queue is empty. C's System_GetEvent wrote the key to
+// the gameInput global instead; only the responders read it, so it is
+// returned and handed to them by game_frame.
+fn system_get_event() -> Option<Key> {
     EVENT_PUMP.with(|p| {
         let mut pump = p.borrow_mut();
-        let Some(pump) = pump.as_mut() else {
-            return false;
-        };
+        let pump = pump.as_mut()?;
         match pump.poll_event() {
-            None => false,
+            None => None,
             Some(SdlEvent::Quit { .. }) => {
                 do_quit();
-                true
+                Some(Key::None)
             }
             Some(SdlEvent::KeyDown {
                 keycode: Some(keycode),
@@ -431,35 +430,25 @@ fn system_get_event() -> bool {
                 let state = pump.keyboard_state();
                 let gui_held = state.is_scancode_pressed(Scancode::LGui)
                     || state.is_scancode_pressed(Scancode::RGui);
-                GAME_STATE.set_input(if swallow_keydown(sym, gui_held) {
+                Some(if swallow_keydown(sym, gui_held) {
                     Key::None
                 } else {
                     map_keycode(sym)
-                });
-                true
+                })
             }
             // Upstream 69070b9: any joystick button is "fire" (and a one-shot
             // Key::Else input); axis 0 beyond +/-255 is left/right. The
             // mapping itself is the pure, unit-tested map_joy_event.
-            Some(SdlEvent::JoyButtonDown { .. }) => {
-                apply_joy_event(JoyEvent::ButtonDown);
-                true
-            }
-            Some(SdlEvent::JoyButtonUp { .. }) => {
-                apply_joy_event(JoyEvent::ButtonUp);
-                true
-            }
+            Some(SdlEvent::JoyButtonDown { .. }) => Some(apply_joy_event(JoyEvent::ButtonDown)),
+            Some(SdlEvent::JoyButtonUp { .. }) => Some(apply_joy_event(JoyEvent::ButtonUp)),
             Some(SdlEvent::JoyAxisMotion {
                 axis_idx: 0, value, ..
-            }) => {
-                apply_joy_event(JoyEvent::Axis0(value));
-                true
-            }
+            }) => Some(apply_joy_event(JoyEvent::Axis0(value))),
             Some(SdlEvent::JoyDeviceAdded { which, .. }) => {
                 open_joystick(which);
-                true
+                Some(Key::None)
             }
-            Some(_) => true,
+            Some(_) => Some(Key::None),
         }
     })
 }
@@ -736,13 +725,7 @@ pub(crate) fn run() -> ExitCode {
         let frame = timer_update(&mut timer_frame);
 
         for _ in 0..frame {
-            game_frame(&mut timer_flash, || {
-                if system_get_event() {
-                    Some(GAME_STATE.input())
-                } else {
-                    None
-                }
-            });
+            game_frame(&mut timer_flash, system_get_event);
         }
 
         present_frame(&mut texture);

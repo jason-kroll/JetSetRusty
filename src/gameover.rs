@@ -105,7 +105,8 @@ pub(crate) fn gameover_init() {
     GAMEOVER_FX.with(|fx| fx.borrow_mut().boot_ticks = 0);
 
     audio_play(false);
-    audio_sfx(Sfx::Gameover);
+    // Gameover is hard-panned stereo and ignores the pan argument.
+    audio_sfx(Sfx::Gameover, 0);
 
     set_screen(Screen::GameOver(GameOverPhase::Run));
 }

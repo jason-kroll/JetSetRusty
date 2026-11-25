@@ -32,7 +32,7 @@ Screen     — the current screen + phase (Loader/Codes/Title/Game/Die/GameOver)
 Pending    — a one-shot transition queued for the start of the next frame
 ```
 
-This is one `Copy` `Dispatch { screen, pending }` in a `thread_local! Cell` in `dispatch.rs`, behind safe accessors (`set_screen`, `queue_pending`, `with_dispatch`), plus the current input key and the flash flag, which live in `GAME_STATE` (`input()`/`set_input()` and `flash`); it is main-thread only, so no synchronization is needed. A transition works by assigning the state: `queue_pending(Pending::Enter(Screen::Title(..)))` fires at the next frame's step 1, while `set_screen(..)` is visible to later handler reads in the same frame. (This replaced the C-era `EVENT` fn-pointer slots — `Option<fn()>` globals mutated at runtime — in the `FN-POINTER-DISPATCH` plan.)
+This is one `Copy` `Dispatch { screen, pending }` in a `thread_local! Cell` in `dispatch.rs`, behind safe accessors (`set_screen`, `queue_pending`, `with_dispatch`), plus the flash flag, which lives in `GAME_STATE` (`flash`). The current input key is not stored: `game_frame` passes each polled key to `run_responder(key)` and on to the screen's responder (only responders read it). It is main-thread only, so no synchronization is needed. A transition works by assigning the state: `queue_pending(Pending::Enter(Screen::Title(..)))` fires at the next frame's step 1, while `set_screen(..)` is visible to later handler reads in the same frame. (This replaced the C-era `EVENT` fn-pointer slots — `Option<fn()>` globals mutated at runtime — in the `FN-POINTER-DISPATCH` plan.)
 
 ### Ported to Rust (`src/*.rs`)
 
@@ -76,7 +76,7 @@ Note: `src/` is now **pure Rust** — no `.c`/`.h` files remain there. The compl
 
 ### GAME_STATE — the single source of truth (read before touching `game.rs`)
 
-`GAME_STATE` is a `LazyLock<GameState>` holding all shared game state; it is now the **authoritative store, not a shadow.** `GameState` mixes cheap `Atomic*` fields (`level`, `lives`, `frame`, `flash`, `clock_ticks`, `item_count`, `mode`, `music`, `audio_pan_x`, `miner_willy_rope`, `miner_attr_split`, …) with `Mutex<>` fields for the compound ones (`miner`, `timer`, `rng`) plus `score_clock`; `level_border` is now the `LEVEL_BORDER` const, `score_items` an `AtomicU8`, and the input key a private `AtomicU8` behind the `input()`/`set_input()` accessors (like `mode`). Every reader and writer is Rust and references `GAME_STATE` directly. The remaining `thread_local!`s are one struct per module (`MinerFx`, `TitleFx`, `GameOverFx`, `LoaderFx`, `LevelsFx`, `RobotsState`, `RopeState`, `CodesState`, `Dispatch`, plus the SDL/replay infrastructure in `game_main.rs`) — see `plans/CONSOLIDATE-THREAD-LOCALS.md`.
+`GAME_STATE` is a `LazyLock<GameState>` holding all shared game state; it is now the **authoritative store, not a shadow.** `GameState` mixes cheap `Atomic*` fields (`level`, `lives`, `frame`, `flash`, `clock_ticks`, `item_count`, `mode`, `music`, `miner_willy_rope`, `miner_attr_split`, …) with `Mutex<>` fields for the compound ones (`miner`, `timer`, `rng`) plus `score_clock`; `level_border` is now the `LEVEL_BORDER` const, `score_items` an `AtomicU8`, and `mode` a private `AtomicU8` behind the typed `mode()`/`set_mode()` accessors. Every reader and writer is Rust and references `GAME_STATE` directly. The remaining `thread_local!`s are one struct per module (`MinerFx`, `TitleFx`, `GameOverFx`, `LoaderFx`, `LevelsFx`, `RobotsState`, `RopeState`, `CodesState`, `Dispatch`, plus the SDL/replay infrastructure in `game_main.rs`) — see `plans/CONSOLIDATE-THREAD-LOCALS.md`.
 
 **Historical sync model (deleted):** the port used to keep shared state in C-ABI globals and mirror it into `GAME_STATE` via two bridge functions — `sync_c_to_rust()` (globals → shadow) and `sync_rust_to_c()` (shadow → globals) — bracketing each Rust function that touched shared state. With every global dissolved they became no-ops and were removed. Old commits and memories that mention them describe that era.
 
@@ -102,7 +102,7 @@ Everything else is Rust-to-Rust and idiomatically named: there are no `allow` at
 - 8 channels: indices 0–2 are SFX slots, 3–7 are music channels
 - Square wave oscillator: MSB of `phase` (u32) selects between two amplitude values
 - Music scores are `&[i16]` slices with events encoded as `(channel | type, note, duration)` triplets; `EV_END` terminates and either loops (`MUS_PLAY`) or stops (`MUS_STOP`)
-- `audio_pan_x` (a `GAME_STATE` atomic, main-thread only) controls stereo position for SFX; `audio_music_playing` is an `AtomicBool` polled by the loader/title screens. The rest of the mixer state lives behind one `Mutex<AudioState>` shared with the main thread
+- SFX stereo position is the `pan` argument of `audio_sfx(sfx, pan)`/`audio_willy_sfx(note, length, pan)` (0 = left .. 256 = right; Willy's x for his sounds). C's `audioPanX` global was always set immediately before the call that read it, so the port passes it instead of storing it; `audio_music_playing` is an `AtomicBool` polled by the loader/title screens. The rest of the mixer state lives behind one `Mutex<AudioState>` shared with the main thread
 
 ### Frame pacing
 

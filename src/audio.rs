@@ -1,4 +1,3 @@
-use crate::game::GAME_STATE;
 use crate::misc::{Timer, timer_set, timer_update};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -251,9 +250,9 @@ static SFX_PITCH: [&[i32]; 6] = [
 // writes, so the audio thread never blocks for long. In replay mode both run
 // lockstep on the main thread, so locking is uncontended there and the output
 // stays deterministic. audio_music_playing is also polled by the loader/title
-// screens on the main thread, so it stays a plain atomic; audio_pan_x is only
-// ever touched on the main thread, so it lives in GAME_STATE as a plain
-// atomic (the audio callback thread never touches GAME_STATE).
+// screens on the main thread, so it stays a plain atomic. The SFX stereo
+// position is a parameter of audio_sfx/audio_willy_sfx (C's audioPanX global
+// was always set immediately before the call that read it).
 
 static AUDIO_MUSIC_PLAYING: AtomicBool = AtomicBool::new(false); // MUS_STOP
 
@@ -449,15 +448,12 @@ pub(crate) fn audio_reduce_music_speed() {
     timer_set(&mut s.timer_music, SAMPLERATE, tempo);
 }
 
-pub(crate) fn audio_willy_sfx(note: i32, length: i32) {
+pub(crate) fn audio_willy_sfx(note: i32, length: i32, pan: i32) {
     let mut s = AUDIO_STATE.lock().expect("AUDIO_STATE lock poisoned");
     let ch = s.sfx[0].channel;
     s.channels[ch].frequency = FREQUENCY_TABLE[usize::try_from(note).expect("note >= 0")];
     s.sfx[0].clock = s.sfx_clock;
-    channel_pan(
-        &mut s.channels[ch],
-        usize::try_from(GAME_STATE.audio_pan_x.load(Ordering::Relaxed)).expect("pan >= 0"),
-    );
+    channel_pan(&mut s.channels[ch], usize::try_from(pan).expect("pan >= 0"));
     s.sfx[0].length = length;
     s.sfx[0].handler = Some(SfxHandler::Willy);
 }
@@ -479,9 +475,10 @@ fn begin_sfx(
     s.sfx[slot].play = Some(SfxHandler::Play);
 }
 
-pub(crate) fn audio_sfx(sfx: Sfx) {
+/// Start a sound effect. `pan` is the stereo position (0 = left .. 256 =
+/// right; Willy's x for his sounds); Sfx::Gameover ignores it.
+pub(crate) fn audio_sfx(sfx: Sfx, pan: i32) {
     let mut s = AUDIO_STATE.lock().expect("AUDIO_STATE lock poisoned");
-    let pan = GAME_STATE.audio_pan_x.load(Ordering::Relaxed);
 
     let target_slot = if sfx == Sfx::Gameover || sfx == Sfx::Die {
         // Schedule channels 0 and 1 to stop; don't call immediately.

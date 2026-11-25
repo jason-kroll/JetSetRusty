@@ -483,8 +483,7 @@ fn do_miner_ticker(miner: &mut Miner) {
                 length,
                 apex,
             } => {
-                GAME_STATE.audio_pan_x.store(miner.x, Ordering::Relaxed);
-                audio_willy_sfx(pitch, length);
+                audio_willy_sfx(pitch, length, miner.x);
 
                 miner.y = y;
                 miner.tile = tile;
@@ -542,8 +541,7 @@ fn do_miner_ticker(miner: &mut Miner) {
 
     let step = fall_step(miner.air, miner.y);
     miner.air = step.air;
-    GAME_STATE.audio_pan_x.store(miner.x, Ordering::Relaxed);
-    audio_willy_sfx(step.pitch, 4);
+    audio_willy_sfx(step.pitch, 4, miner.x);
     miner.y = step.y;
     miner.align = step.align;
     miner.tile += step.tile_add;

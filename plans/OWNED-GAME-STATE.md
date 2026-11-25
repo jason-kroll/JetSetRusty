@@ -810,4 +810,24 @@ stands. It also missed that 802's `mode` writes are read by 824's path
 (`robots_init`, robots.rs:1388); that is now in *Why*, and its
 conclusion (harmless) stands.
 
-## Status: NOT STARTED
+## Status: PHASE 1 COMPLETE (checkpoint: deciding on Phases 2-6)
+
+Gates green after each commit (`cargo fmt --check`, `cargo clippy
+--all-targets -- -D warnings`, `cargo test`, `cargo build`); goldens
+byte-identical throughout, never `UPDATE_GOLDEN=1`:
+
+- `64511b7` P1a: input key passed to responders (`run_responder(key)`);
+  `system_get_event` returns `Option<Key>`; `GameState.input`, its
+  accessors and `Key::to_u8`/`from_u8` deleted. Unit tests 69 -> 68
+  (the round-trip test went with the accessors).
+- `e55b480` P1b: `audio_sfx(sfx, pan)` / `audio_willy_sfx(note, length,
+  pan)`; `GameState.audio_pan_x` deleted. Checked against the C
+  original: every `audioPanX` store there also directly precedes its
+  SFX call.
+
+Phase 1 review (fresh Sonnet subagent, reviewer.md prompt): no critical
+findings, no warnings. It verified responder-only reads of `input`, a
+one-to-one mapping of every live `system_get_event` arm (the one path
+the goldens don't cover), and every pan call site's value and
+ordering. Nothing applied: its one optional suggestion (document the
+`Some(Key::None)` contract) is already in `game_frame`'s comment.

@@ -1,7 +1,7 @@
 // jetset willy
 
 use crate::common::Key::{Enter, Escape, K1, K2, K3, K4};
-use crate::common::{HEIGHT, WIDTH};
+use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{Pending, Screen, TitlePhase, queue_pending};
 use crate::game::GAME_STATE;
 use crate::game_main::{do_quit, system_border, system_rnd};
@@ -14,8 +14,8 @@ thread_local! {
     static CODES_STATE: RefCell<CodesState> = const { RefCell::new(CodesState::new()) };
 }
 
-pub(crate) fn do_codes_responder() {
-    CODES_STATE.with(|c| c.borrow_mut().do_codes_responder());
+pub(crate) fn do_codes_responder(key: Key) {
+    CODES_STATE.with(|c| c.borrow_mut().do_codes_responder(key));
 }
 
 pub(crate) fn do_codes_ticker() {
@@ -135,8 +135,8 @@ impl CodesState {
     }
 
     // b"" byte-string literals carry the interior nul bytes these control strings need
-    fn do_codes_responder(&mut self) {
-        match GAME_STATE.input() {
+    fn do_codes_responder(&mut self, key: Key) {
+        match key {
             K1 => self.key = CodesKey::Digit(1), // blue
             K2 => self.key = CodesKey::Digit(2), // red
             K3 => self.key = CodesKey::Digit(3), // magenta

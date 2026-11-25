@@ -107,7 +107,7 @@ fn code_progress(pos: usize, key: Key) -> usize {
     }
 }
 
-pub(crate) fn cheat_code_entry() {
+pub(crate) fn cheat_code_entry(key: Key) {
     static CHEAT_POS: AtomicUsize = AtomicUsize::new(0);
 
     let y = GAME_STATE
@@ -119,7 +119,7 @@ pub(crate) fn cheat_code_entry() {
     let on_entry_floor =
         GAME_STATE.level.load(Ordering::Relaxed) == FIRSTLANDING && y == FIRSTLANDING_FLOOR_Y;
     let pos = if on_entry_floor {
-        code_progress(CHEAT_POS.load(Ordering::Relaxed), GAME_STATE.input())
+        code_progress(CHEAT_POS.load(Ordering::Relaxed), key)
     } else {
         0
     };

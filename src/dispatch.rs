@@ -10,6 +10,7 @@
 // in the same frame — a write made from a responder is seen by the same
 // frame's ticker/drawer, while a queued pending only fires on the next frame.
 
+use crate::common::Key;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,13 +143,14 @@ pub(crate) fn run_pending() {
     }
 }
 
-/// Run the current screen's responder (game_frame step 2, once per input).
-pub(crate) fn run_responder() {
+/// Run the current screen's responder (game_frame step 2, once per input
+/// key). The key is passed in, not stored: no ticker or drawer reads it.
+pub(crate) fn run_responder(key: Key) {
     match dispatch().screen {
         Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_responder(),
-        Screen::Codes => crate::codes::do_codes_responder(),
-        Screen::Title(_) => crate::title::do_title_responder(),
-        Screen::Game(_) => crate::game::do_game_responder(),
+        Screen::Codes => crate::codes::do_codes_responder(key),
+        Screen::Title(_) => crate::title::do_title_responder(key),
+        Screen::Game(_) => crate::game::do_game_responder(key),
         Screen::Loader(LoaderPhase::Enter | LoaderPhase::Bar)
         | Screen::Die(_)
         | Screen::GameOver(_) => {}
