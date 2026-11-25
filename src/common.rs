@@ -6,10 +6,12 @@ pub(crate) const HEIGHT: i32 = 192;
 // (reference/c-original/src/common.h) wherever the game can observe them,
 // because the SDL poll tables in game_main.rs are indexed by these values:
 // 0..5 the game keys, 6..15 the digits 1..9,0, 16..35 the letters a..t.
-// The constants nothing in either implementation produces or polls —
-// KEY_U, KEY_V, KEY_X, KEY_Z (36, 37, 39, 41) and KEY_QUIT (45) — have no
-// port variant (W and Y are real inputs and keep their C values), so
-// Escape is pinned at C's KEY_ESCAPE value and Else/None sit at 45/46.
+// C's KEY_U, KEY_V, KEY_X, KEY_Z (36, 37, 39, 41) and KEY_QUIT (45) are
+// unused in the original (its key mapping never produces them and nothing
+// polls them), so the port has no variant for them; the letters that are
+// real inputs (a..t in the poll table, plus W and Y for the writetyper
+// code word) keep their C values, so Escape is pinned at C's KEY_ESCAPE
+// value and Else/None sit at 45/46.
 // The mapping is pinned by the discriminants_match_the_c_original test.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Key {
@@ -50,8 +52,9 @@ pub(crate) enum Key {
     S,
     T,
     // Only the writetyper letters W and Y ever arrive as input, so the
-    // other KEY_U..KEY_Z constants (36, 37, 39, 41) have no variant; W and
-    // Y keep their C values, and Escape is pinned at C's KEY_ESCAPE (42).
+    // unused C constants KEY_U/V/X/Z (36, 37, 39, 41) are not ported as
+    // variants; W and Y keep their C values, and Escape is pinned at C's
+    // KEY_ESCAPE (42).
     W = 38,
     Y = 40,
     Escape = 42,
@@ -118,7 +121,8 @@ impl Key {
             44 => Key::Mute,
             45 => Key::Else,
             46 => Key::None,
-            // 36/37/39/41 are C's KEY_U/V/X/Z, which have no Rust variant.
+            // 36/37/39/41 are C's KEY_U/V/X/Z: never produced by the C
+            // original's key mapping, so the port has no variant for them.
             _ => unreachable!("GAME_STATE.input stores Key discriminants only"),
         }
     }
@@ -189,11 +193,12 @@ mod tests {
         assert_eq!(Key::T as i32, 35); // last letter with a poll-table slot
         assert_eq!(Key::W as i32, 38); // C: KEY_W (writetyper)
         assert_eq!(Key::Y as i32, 40); // C: KEY_Y (writetyper)
-        // KEY_U/V/X/Z (36, 37, 39, 41) have no variants — nothing produces
-        // or polls them in either implementation; Escape is pinned at C's
+        // C's KEY_U/V/X/Z (36, 37, 39, 41) are unused in the original, so
+        // the port has no variants for them; Escape is pinned at C's
         // KEY_ESCAPE value instead of sitting at 36.
         assert_eq!(Key::Escape as i32, 42);
-        assert_eq!(Key::None as i32, 46); // C's KEY_QUIT (45) has no variant
+        // C's KEY_QUIT (45) is likewise unused, so None sits at 46.
+        assert_eq!(Key::None as i32, 46);
     }
 
     #[test]
