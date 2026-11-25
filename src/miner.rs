@@ -94,18 +94,6 @@ static JUMP_INFO: [Jump; 18] = [
 
 static MINER_SEQUENCE: [usize; 8] = [0, 1, 2, 3, 7, 6, 5, 4];
 
-const MINER_ZERO: Miner = Miner {
-    x: 0,
-    y: 0,
-    tile: 0,
-    align: 0,
-    frame: 0,
-    dir: Facing::Right,
-    moving: false,
-    air: 0,
-    jump: 0,
-};
-
 // File-local miner state (private; thread-local, no static mut needed).
 thread_local! {
     static MINER_FRAME: Cell<usize> = const { Cell::new(0) }; // base row into MINER_SPRITE (0 or 8)
@@ -142,36 +130,18 @@ pub(crate) fn miner_draw_sprite(pos: i32, paper: u8, ink: u8, index: i32) {
 
 // MINER_STORE is used for save/restore of miner state across room transitions.
 thread_local! {
-    static MINER_STORE: RefCell<Miner> = const { RefCell::new(MINER_ZERO) };
+    static MINER_STORE: RefCell<Miner> = RefCell::new(Miner::default());
 }
 
 pub(crate) fn miner_restore(miner: &mut Miner) {
-    MINER_STORE.with(|s| {
-        let s = s.borrow();
-        miner.x = s.x;
-        miner.y = s.y;
-        miner.tile = s.tile;
-        miner.align = s.align;
-        miner.frame = s.frame;
-        miner.dir = s.dir;
-        miner.moving = s.moving;
-        miner.air = s.air;
-        miner.jump = s.jump;
+    MINER_STORE.with(|stored| {
+        *miner = *stored.borrow();
     });
 }
 
 pub(crate) fn miner_save(miner: &Miner) {
-    MINER_STORE.with(|s| {
-        let mut s = s.borrow_mut();
-        s.x = miner.x;
-        s.y = miner.y;
-        s.tile = miner.tile;
-        s.align = miner.align;
-        s.frame = miner.frame;
-        s.dir = miner.dir;
-        s.moving = miner.moving;
-        s.air = miner.air;
-        s.jump = miner.jump;
+    MINER_STORE.with(|stored| {
+        *stored.borrow_mut() = *miner;
     });
 
     MINER_FRAME.with(|c| {
