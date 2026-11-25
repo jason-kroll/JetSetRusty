@@ -418,9 +418,10 @@ valuable on its own; nothing after it is required. Questions to settle:
   learning exercise and an agent-comparison testbed? (That cuts both
   ways: a multi-phase, golden-gated refactor is a good test of an
   agent, and also a lot of churn.)
-- If yes, Part 1 (Phases 2-6) in order. Part 2 stays optional, and the
-  reviewer found little to justify it beyond Phase 8's removal of one
-  test workaround.
+- If yes, Part 1 (Phases 2-6) in order. On its own merits Part 2 is
+  low value (the reviewer found little beyond Phase 8's removal of one
+  test workaround), but TARGET-ARCHITECTURE.md requires it (see
+  *Part 2*).
 - If no, record the decision in *Status* and stop. `GAME_STATE` minus
   two fields is a fine resting place.
 
@@ -638,11 +639,14 @@ optional and independently valuable.
 
 ---
 
-## Part 2 — optional: finish the job
+## Part 2 — finish the job
 
-Lower value than Part 1. The plan review found little to justify it
-beyond Phase 8 deleting one test workaround. Keep it here as a record
-of what *could* follow, not as a recommendation.
+Judged on this plan's own terms, Part 2 is lower value than Part 1:
+the plan review found little to justify it beyond Phase 8 deleting one
+test workaround. **TARGET-ARCHITECTURE.md changes that.** Its
+principle 1 (one owner per piece of mutable state, no mutable statics
+or `thread_local!`s for game state) makes Part 2 a *required* step
+toward the target, not an optional extra.
 
 ### Phase 7 — fold the module thread-locals into `Game`
 

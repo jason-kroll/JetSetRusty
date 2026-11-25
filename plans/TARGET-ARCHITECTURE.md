@@ -1,0 +1,281 @@
+# TARGET: what "idiomatic Rust" means for this codebase
+
+This is not a plan. It's the destination that the plans in `plans/` are
+steps toward. It defines "idiomatic" concretely enough to measure, so a
+refactor can be judged by whether it moves the code closer, not by
+taste. Baseline numbers were measured at `b76a605`.
+
+The project is a case study. The aim is a codebase that a Rust reviewer
+would call exemplary, reached from a faithful C transliteration by
+small, verified, behaviour-preserving steps, with the trail recorded in
+`plans/` and in git. The journey is part of the deliverable.
+
+---
+
+## The central decision: behaviour parity yes, shape parity no
+
+The port has two kinds of fidelity to the C original:
+
+- **Behaviour parity:** same frames, same audio, same gameplay. This
+  stays **mandatory**. The golden replays (per-frame video and audio
+  hashes) pin it, every step must leave them byte-identical, and
+  `UPDATE_GOLDEN=1` is never part of a refactor.
+- **Shape parity:** each Rust function mirrors a C function, so you can
+  diff them line by line. This is **given up, progressively**. Methods
+  on owning types, a platform trait, audio message passing and domain
+  newtypes all move the code's shape away from the C.
+
+To keep the mapping discoverable after shape parity goes, cite the C
+name in a comment where a Rust item descends from a C function (for
+example `// C: Miner_Ticker`). Keep data tables in the C layout:
+they're data, not shape.
+
+## Principles
+
+**1. One owner per piece of mutable state.** All game state lives in
+an owned `Game` value. There are no mutable statics and no
+`thread_local!`s for game state. The only exception is state that is
+*genuinely* shared with another thread, and it is encapsulated in one
+module (see principle 7).
+
+*Why:* this is the rule the borrow checker is built around. Global
+mutable state forces runtime checking (`Mutex`, atomics, `RefCell`) in
+place of compile-time checking, and it makes the types claim sharing
+that doesn't happen. See OWNED-GAME-STATE *Why*.
+
+**2. Behaviour lives in methods on the type that owns the data.** Write
+`impl Miner { fn step(&mut self, room: &Room, audio: &mut Audio) }`,
+not `fn miner_ticker(game: &mut Game)`. `self` is the context, so
+explicit passing mostly disappears. Free functions are for pure
+helpers, such as the already-pure physics in miner.rs (`jump_step`,
+`fall_step`, …).
+
+*Why:* "pass `game` to every function" is C with a context pointer.
+Idiomatic Rust is ownership-oriented, not "inject everything". The
+narrow borrows (`&Room`, `&mut Audio`) appear only where one owner
+lends to another, and they document the real data flow.
+
+**3. Narrow borrows at the leaves.** A method takes the fields it
+needs, not the whole world. `&mut Game` (or `&mut self` on `Game`)
+appears only in the top-level orchestration: the frame step and the
+screen state machine.
+
+**4. Traits only at real seams.** The one real seam is the platform:
+live SDL play versus headless replay. That becomes a trait with two
+implementations, using static dispatch (generics), not `dyn`. Internal
+game modules don't get traits: no `trait RobotService`, and no mocks of
+game logic. Tests build a real `Game`.
+
+*Why:* traits earn their keep where something actually varies. Traits
+on everything is a Java/C# habit, and it buys indirection without
+buying anything else.
+
+**5. Immutable data stays static.** Level data, sprites, the music and
+SFX tables, `JUMP_INFO` and the palette stay `static`/`const`.
+Read-only globals are idiomatic. Only *mutable* globals are the
+problem.
+
+**6. Types carry meaning.** Domain values get domain types: newtypes
+such as `RoomId`, `TileIndex` and `PixelPos`, plus enums instead of
+magic numbers. Integer casts are confined to boundaries (indexing,
+hardware-ish formats), and invariants live in types rather than in
+`.expect("level 0..59")` at every use. This continues the NARROW-TYPES
+plans.
+
+*Why:* the 81 `try_from(..).expect(..)` today are mostly re-proving at
+each use site an invariant that a type could carry once.
+
+**7. Concurrency by message passing.** The audio thread owns the
+mixer. The game sends it commands ("SFX X at pan P", "play score Y",
+"pause") over a bounded queue. The few values the game reads back
+(music playing, music clock) are published by the audio thread as
+atomics, in one module. No `Mutex` is shared between the game and the
+audio callback.
+
+*Why:* a lock in a real-time audio callback can block it. "Share memory
+by communicating" is the idiomatic shape. It also gives a clean
+deterministic path for replay (see *Shape*).
+
+**8. A deterministic core and an imperative shell.** The core (`Game`)
+is deterministic given a seed and an input sequence. It has no SDL, no
+wall clock and no thread timing. Everything nondeterministic lives in
+the shell: the platform implementations, the frame pacer and the audio
+device.
+
+*Why:* this is what already makes the goldens possible. Making it
+structural, instead of guarded by `REPLAY_MODE` flags, is the point of
+the platform seam.
+
+**9. Errors.** `Result` at I/O boundaries (SDL init, replay script
+parsing, file dumps). `main` maps errors to an `ExitCode`. Panics are
+only for violated internal invariants, with messages that name the
+invariant (the current `expect` style). Type-level invariants
+(principle 6) should make most of those panics unrepresentable.
+
+## Shape
+
+A sketch of the destination, not a spec. Names are illustrative.
+
+```rust
+// ---- core: deterministic, no SDL ----
+pub(crate) struct Game {
+    screen: Screen,       // the state machine (today's DISPATCH)
+    room: Room,           // level data and tiles (today's LEVELS_FX + level)
+    miner: Miner,
+    robots: Robots,
+    rope: Rope,
+    video: Video,         // pixel buffer -> palette-index framebuffer
+    audio: AudioOut,      // queued AudioCommands for this frame
+    rng: GlibcRand,
+    // ...the rest of today's GAME_STATE and per-module *Fx structs
+}
+
+impl Game {
+    pub(crate) fn new(seed: u32, config: Config) -> Self;
+    /// One tick: pending transition, responders, ticker, drawer.
+    pub(crate) fn frame(&mut self, input: &FrameInput, audio: &AudioStatus);
+    pub(crate) fn framebuffer(&self) -> &Framebuffer;
+    pub(crate) fn drain_audio(&mut self) -> impl Iterator<Item = AudioCommand> + '_;
+}
+
+pub(crate) struct Mixer { /* synth state */ }      // pure: no thread, no SDL
+impl Mixer {
+    pub(crate) fn apply(&mut self, cmd: AudioCommand);
+    pub(crate) fn render(&mut self, out: &mut [[i16; 2]]);
+}
+
+// ---- shell ----
+pub(crate) trait Platform {
+    fn poll_input(&mut self) -> FrameInput;   // events in order + held-key snapshot
+    fn present(&mut self, fb: &Framebuffer, border: u8);
+    fn audio(&mut self, cmds: impl Iterator<Item = AudioCommand>) -> AudioStatus;
+}
+// SdlPlatform:    window, event pump, joystick, pacer; the Mixer lives in the
+//                 audio callback and gets commands through a bounded queue
+// ReplayPlatform: scripted input; the Mixer is owned inline and renders a
+//                 frame's samples in lockstep after each frame (as today)
+```
+
+Each module owns its type (`Miner` in miner.rs, `Robots` in robots.rs,
+and so on), with private fields. `Game` *holds* them, and modules
+interact through methods. That centralises ownership, not access (see
+OWNED-GAME-STATE, *Answering the earlier rejection*).
+
+## Non-goals
+
+- **ECS.** At most eight guardians a room, plus one Willy and one rope.
+  ECS pays off at thousands of heterogeneous entities. Here it would
+  add machinery and erase the readable link to the original.
+- **Functional purity or persistent data structures.** Mutation through
+  `&mut` is idiomatic. The goal is single ownership, not immutability.
+- **async.** There's nothing to await. The only concurrency is the
+  audio callback.
+- **Traits for testability.** Tests build a real `Game` (principle 4).
+- **New dependencies for fashion.** Today the only dependency is
+  `sdl3`. Add one only for something std can't reasonably do. For
+  example, std's `sync_channel` is a fine first audio queue.
+- **Gameplay changes.** The deliberate deviations already documented
+  in AGENTS.md (pacer, GUI-key swallowing, dev flags) stay. Nothing
+  new.
+
+## Yardsticks (measured at `b76a605`)
+
+Hard gates, kept true at every commit:
+
+| yardstick | today |
+|---|---|
+| goldens byte-identical | yes (24 scenarios) |
+| `unsafe` in `src/` | 0 |
+| `#[allow]` / `#[expect]` in `src/` | 0 |
+| `cargo clippy --all-targets -- -D warnings` | clean |
+
+Target yardsticks. These move toward their goal plan by plan:
+
+| yardstick | today | target |
+|---|---|---|
+| `clippy::pedantic` warnings | 303 | 0, enforced in `Cargo.toml` `[lints.clippy]` |
+| files with mutable statics / `thread_local!`s for state | 15 | 0 outside the platform shell; the audio back-channel atomics in one module |
+| `GAME_STATE` | exists (15 atomics + 4 mutexes) | gone |
+| `Mutex` shared with the audio thread | 1 (`AUDIO_STATE`) | 0 (message passing) |
+| `REPLAY_MODE`-style mode flags in game code | yes | 0 (platform trait) |
+
+Trend metrics. These have no exact target, but they should fall as
+types and methods take over:
+
+| metric | today |
+|---|---|
+| `pub(crate) fn` (mostly free functions) vs `impl` blocks | 135 vs 22 |
+| `i32` mentions | 295 |
+| `.expect(` calls | 149 |
+| `try_from` calls | 81 |
+
+**About the pedantic count:** 221 of the 303 are
+`clippy::unreadable_literal`, almost all in two tables: the audio
+frequency table (audio.rs) and the glibc RNG constants (rng.rs), plus
+one FNV constant. That's a decision, not a chore:
+
+- **(a)** digit-group them (`0x0018_4cbb`), which is mechanical and
+  safe, since the goldens pin the values
+- **(b)** exempt that one lint in `Cargo.toml` with a written reason,
+  which is config rather than an `#[allow]`, so the zero-`allow` rule
+  survives
+
+The other ~82 are small idiom fixes (`doc_markdown` ×39 is just
+backticks in comments).
+
+## Roadmap
+
+The order is chosen because each step makes the next one easier.
+Ownership comes first, because the seams and the types need an owner
+to attach to.
+
+1. **OWNED-GAME-STATE Phases 2-6.** `GAME_STATE` becomes an owned
+   `Game`. Phase 1 is done (`64511b7`, `e55b480`). The plan's
+   free-function-with-`game`-parameter style is a deliberate
+   *waypoint*: mechanical, small and verified. Converting
+   `fn f(game: &mut Game)` into `impl Game { fn f(&mut self) }` later
+   is a near-trivial rename.
+2. **OWNED-GAME-STATE Part 2 (Phases 7-8).** Fold the per-module
+   thread-locals and the video buffer into `Game`. The plan currently
+   calls Part 2 "low value". Under this target it's **required**
+   (principle 1). Update that note when Part 1 lands.
+3. **METHODS (new plan).** Move behaviour onto owning types, module by
+   module: `impl Miner`, `impl Robots`, `impl Room`, and `impl Game`
+   for orchestration. Narrow the borrows at each leaf (principles 2-3).
+4. **PLATFORM-SEAM (new plan).** The `Platform` trait with
+   `SdlPlatform`/`ReplayPlatform`. This removes `REPLAY_MODE`,
+   `REPLAY_HELD`, `EVENT_PUMP` and `GAME_RUNNING` from game code.
+   - The open design question is held keys. `system_is_key` is read
+     mid-frame from both the responder path (cheat.rs) and the ticker
+     (miner.rs).
+   - Replay already models held keys as one snapshot per frame, and
+     the goldens pin that. A per-frame `FrameInput` snapshot therefore
+     matches replay exactly. In live play it differs only in
+     within-frame ordering, which needs a decision (likely acceptable)
+     and a note in AGENTS.md's deviations.
+5. **AUDIO-MESSAGE-PASSING (new plan).** Make the `Mixer` pure, send it
+   `AudioCommand`s, and publish the back-channel through atomics.
+   - Golden-safe in principle: replay renders a frame's samples after
+     `game_frame` (replay.rs:279-290), so applying the frame's queued
+     commands just before rendering is equivalent.
+   - **One audit is required.** Game logic reads `audio_music_playing`
+     (loader.rs:60, title.rs:88, 123) and `audio_music_clock`
+     (game.rs:708). A *same-frame* read after a command that changes
+     those values would now see the old value. Find any such
+     read-after-write before changing anything.
+6. **DOMAIN-TYPES (new plan, continuing NARROW-TYPES).** Newtypes and
+   enums for rooms, tiles, positions, colours and notes. Move the
+   invariants into types and watch `.expect`/`try_from` fall.
+7. **PEDANTIC (new plan, independent).** Make the crate clean under
+   `clippy::pedantic` and enforce it in `Cargo.toml`. It touches
+   nothing structural, so it can run any time. Decide (a) or (b) above
+   first.
+
+Each item becomes its own plan in `plans/` when it starts, with the
+same discipline as the others: line anchors, gates and goldens after
+every commit, a review after every phase, and `Assisted-by` trailers
+per AGENTS.md.
+
+## Status
+
+Steps done: OWNED-GAME-STATE Phase 1.
