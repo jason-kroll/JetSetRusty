@@ -6,14 +6,23 @@ use crate::video::{video_pixel_paper_fill, video_text_width, video_write, video_
 
 use std::cell::{Cell, RefCell};
 
-thread_local! {
-    static LOADER_TICKS: Cell<u32> = const { Cell::new(0) };
+// File-local loader state in one struct (private; thread-local).
+struct LoaderFx {
+    ticks: u32,
     // \x01\x07 = set paper 7, \x02\x02 = set ink 2 (colors flip with videoFlash)
-    static LOADER_TEXT: RefCell<[u8; 25]> =
-        const { RefCell::new(*b"\x01\x07\x02\x02JetSet Willy Loading\0") };
+    text: [u8; 25],
 }
 
-// Offsets of the paper/ink control-pair arguments inside LOADER_TEXT.
+thread_local! {
+    static LOADER_FX: RefCell<LoaderFx> = const {
+        RefCell::new(LoaderFx {
+            ticks: 0,
+            text: *b"\x01\x07\x02\x02JetSet Willy Loading\0",
+        })
+    };
+}
+
+// Offsets of the paper/ink control-pair arguments inside LoaderFx::text.
 const PAPER_ARG_SLOT: usize = 1;
 const INK_ARG_SLOT: usize = 3;
 
@@ -22,26 +31,27 @@ pub(crate) fn do_loader_responder() {
 }
 
 pub(crate) fn do_loader_ticker() {
-    LOADER_TEXT.with(|t| {
-        let mut text = t.borrow_mut();
-        if VIDEO_FLASH.with(Cell::get) {
-            text[PAPER_ARG_SLOT] = 7;
-            text[INK_ARG_SLOT] = 2;
-        } else {
-            text[PAPER_ARG_SLOT] = 2;
-            text[INK_ARG_SLOT] = 7;
-        }
-    });
     // Matches C's post-increment: transition when value was 256
-    let ticks = LOADER_TICKS.with(Cell::get);
+    let ticks = LOADER_FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        if VIDEO_FLASH.with(Cell::get) {
+            fx.text[PAPER_ARG_SLOT] = 7;
+            fx.text[INK_ARG_SLOT] = 2;
+        } else {
+            fx.text[PAPER_ARG_SLOT] = 2;
+            fx.text[INK_ARG_SLOT] = 7;
+        }
+        let ticks = fx.ticks;
+        fx.ticks += 1;
+        ticks
+    });
     if ticks == 256 {
         queue_pending(Pending::Enter(Screen::Codes));
     }
-    LOADER_TICKS.with(|c| c.set(ticks + 1));
 }
 
 pub(crate) fn do_loader_drawer3() {
-    LOADER_TEXT.with(|t| video_write_large(6 * 8, 11 * 8, &t.borrow()[..]));
+    LOADER_FX.with(|fx| video_write_large(6 * 8, 11 * 8, &fx.borrow().text[..]));
 }
 
 pub(crate) fn do_loader_drawer2() {

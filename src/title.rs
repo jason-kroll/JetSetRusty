@@ -23,12 +23,23 @@ static TITLE_JSW: [i32; 100] = [
     464, 466, 467, 468, 471,
 ];
 
+// File-local title-screen state in one struct (private; thread-local).
+struct TitleFx {
+    text_jsw: [u8; 6],
+    text_pos: i32,
+    text_frame: i32,
+    colour_cycle: u8,
+}
+
 thread_local! {
-    static TEXT_JSW: RefCell<[u8; 6]> =
-        const { RefCell::new([b'\x01', b'\x02', b'\x02', b'\x0b', b'\x14', 0]) };
-    static TEXT_POS: Cell<i32> = const { Cell::new(0) };
-    static TEXT_FRAME: Cell<i32> = const { Cell::new(0) };
-    static COLOUR_CYCLE: Cell<u8> = const { Cell::new(0) };
+    static TITLE_FX: RefCell<TitleFx> = const {
+        RefCell::new(TitleFx {
+            text_jsw: [b'\x01', b'\x02', b'\x02', b'\x0b', b'\x14', 0],
+            text_pos: 0,
+            text_frame: 0,
+            colour_cycle: 0,
+        })
+    };
 }
 
 static TEXT_TICKER: &[u8] = b"      Press ENTER to Start                                JET-SET WILLY by Matthew Smith   1984 SOFTWARE PROJECTS Ltd                                Guide Willy to collect all the items around the house before Midnight so Maria will let you get to your bed                                Press ENTER to Start      \0";
@@ -37,7 +48,7 @@ static TEXT_END: usize = TEXT_TICKER.len() - 33;
 
 static COLOUR_CYCLE_ADJ: [u8; 6] = [1, 2, 3, 4, 5, 1];
 
-// Offsets of the paper/ink control-pair arguments inside TEXT_JSW.
+// Offsets of the paper/ink control-pair arguments inside TitleFx::text_jsw.
 const PAPER_ARG_SLOT: usize = 1;
 const INK_ARG_SLOT: usize = 3;
 
@@ -75,53 +86,63 @@ pub(crate) fn game_start() {
 
 pub(crate) fn do_title_ticker() {
     if audio_music_playing() {
-        if VIDEO_FLASH.with(Cell::get) {
-            TEXT_JSW.with(|t| t.borrow_mut()[PAPER_ARG_SLOT] = b'\x0b');
-            TEXT_JSW.with(|t| t.borrow_mut()[INK_ARG_SLOT] = b'\x02');
+        TITLE_FX.with(|fx| {
+            let mut fx = fx.borrow_mut();
+            if VIDEO_FLASH.with(Cell::get) {
+                fx.text_jsw[PAPER_ARG_SLOT] = b'\x0b';
+                fx.text_jsw[INK_ARG_SLOT] = b'\x02';
+            } else {
+                fx.text_jsw[PAPER_ARG_SLOT] = b'\x02';
+                fx.text_jsw[INK_ARG_SLOT] = b'\x0b';
+            }
+        });
+        return;
+    }
+
+    let reinit = TITLE_FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        fx.colour_cycle = COLOUR_CYCLE_ADJ[usize::from(fx.colour_cycle)];
+        if fx.text_pos < i32::try_from(TEXT_END).expect("TEXT_END fits i32") {
+            if fx.text_frame < 6 {
+                fx.text_frame += 2;
+            } else {
+                fx.text_pos += 1;
+                fx.text_frame = 0;
+            }
+            false
         } else {
-            TEXT_JSW.with(|t| t.borrow_mut()[PAPER_ARG_SLOT] = b'\x02');
-            TEXT_JSW.with(|t| t.borrow_mut()[INK_ARG_SLOT] = b'\x0b');
+            true
         }
-        return;
+    });
+    if reinit {
+        queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
     }
-
-    let cycle = COLOUR_CYCLE.with(Cell::get);
-    COLOUR_CYCLE.with(|c| c.set(COLOUR_CYCLE_ADJ[usize::from(cycle)]));
-
-    let pos = TEXT_POS.with(Cell::get);
-    if pos < i32::try_from(TEXT_END).expect("TEXT_END fits i32") {
-        let frame = TEXT_FRAME.with(Cell::get);
-        if frame < 6 {
-            TEXT_FRAME.with(|c| c.set(frame + 2));
-            return;
-        }
-        TEXT_POS.with(|c| c.set(pos + 1));
-        TEXT_FRAME.with(|c| c.set(0));
-        return;
-    }
-
-    queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
 }
 
 pub(crate) fn do_title_drawer() {
     if audio_music_playing() {
-        for &tile in TITLE_JSW.iter() {
-            TEXT_JSW.with(|t| {
-                video_write(tile_2_pixel(tile), &t.borrow()[..]);
-            });
-        }
+        TITLE_FX.with(|fx| {
+            let text_jsw = &fx.borrow().text_jsw;
+            for &tile in TITLE_JSW.iter() {
+                video_write(tile_2_pixel(tile), &text_jsw[..]);
+            }
+        });
         return;
     }
 
-    if COLOUR_CYCLE.with(Cell::get) == 1 {
+    let (colour_cycle, text_frame, text_pos) = TITLE_FX.with(|fx| {
+        let fx = fx.borrow();
+        (fx.colour_cycle, fx.text_frame, fx.text_pos)
+    });
+    if colour_cycle == 1 {
         system_border(video_cycle_colours());
     }
 
     video_write_large(0, 0, c"\x01\x01\x02\x07".to_bytes_with_nul());
     video_write_large(
-        -(TEXT_FRAME.with(Cell::get) & 6),
+        -(text_frame & 6),
         19 * 8,
-        &TEXT_TICKER[usize::try_from(TEXT_POS.with(Cell::get)).expect("text pos >= 0")..],
+        &TEXT_TICKER[usize::try_from(text_pos).expect("text pos >= 0")..],
     );
 }
 
@@ -196,9 +217,12 @@ pub(crate) fn do_title_init() {
     video_write_large(0, 0, b"\x01\x00\x02\x04\0");
     video_write_large(0, 19 * 8, TEXT_TICKER);
 
-    TEXT_POS.with(|c| c.set(0));
-    TEXT_FRAME.with(|c| c.set(-1));
-    COLOUR_CYCLE.with(|c| c.set(1));
+    TITLE_FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        fx.text_pos = 0;
+        fx.text_frame = -1;
+        fx.colour_cycle = 1;
+    });
 
     audio_music(MusicScore::Title, true);
 

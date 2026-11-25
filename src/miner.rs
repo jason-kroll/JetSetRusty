@@ -19,7 +19,7 @@ use crate::game_main::{
 use crate::levels::{TileType, level_erase_item, level_get_tile_ramp, level_get_tile_type};
 use crate::misc::{Timer, timer_set, timer_update};
 use crate::video::{video_draw_miner, video_draw_sprite};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 
 // Conveyor direction (game.h C_NONE/C_LEFT/C_RIGHT).
@@ -94,16 +94,29 @@ static JUMP_INFO: [Jump; 18] = [
 
 static MINER_SEQUENCE: [usize; 8] = [0, 1, 2, 3, 7, 6, 5, 4];
 
-// File-local miner state (private; thread-local, no static mut needed).
+// File-local miner animation/save state (private; thread-local, no static
+// mut needed). One struct in one RefCell instead of four loose statics.
+struct MinerFx {
+    // base row into MINER_SPRITE (0 or 8)
+    frame: usize,
+    seq_index: u8,
+    timer: Timer,
+    // save/restore copy of the miner across room transitions
+    store: Miner,
+}
+
 thread_local! {
-    static MINER_FRAME: Cell<usize> = const { Cell::new(0) }; // base row into MINER_SPRITE (0 or 8)
-    static MINER_SEQ_INDEX: Cell<u8> = const { Cell::new(0) };
-    static MINER_TIMER: RefCell<Timer> = const { RefCell::new(Timer {
-        rate: 0,
-        acc: 0,
-        remainder: 0,
-        divisor: 0,
-    }) };
+    static MINER_FX: RefCell<MinerFx> = RefCell::new(MinerFx {
+        frame: 0,
+        seq_index: 0,
+        timer: Timer {
+            rate: 0,
+            acc: 0,
+            remainder: 0,
+            divisor: 0,
+        },
+        store: Miner::default(),
+    });
 }
 
 // YALIGN macro from video.h.
@@ -112,14 +125,19 @@ const fn yalign(y: i32) -> i32 {
 }
 
 pub(crate) fn miner_set_seq(index: i32, speed: i32) {
-    MINER_TIMER.with(|t| timer_set(&mut t.borrow_mut(), 1, speed));
-    MINER_SEQ_INDEX.with(|c| c.set(u8::try_from(index).expect("seq index 0..=7")));
+    MINER_FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        timer_set(&mut fx.timer, 1, speed);
+        fx.seq_index = u8::try_from(index).expect("seq index 0..=7");
+    });
 }
 
 pub(crate) fn miner_inc_seq() {
-    let next = u8::try_from(MINER_TIMER.with(|t| timer_update(&mut t.borrow_mut())))
-        .expect("timer delta fits u8");
-    MINER_SEQ_INDEX.with(|c| c.set(c.get().wrapping_add(next) & 7));
+    MINER_FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        let next = u8::try_from(timer_update(&mut fx.timer)).expect("timer delta fits u8");
+        fx.seq_index = fx.seq_index.wrapping_add(next) & 7;
+    });
 }
 
 // Upstream Miner_DrawSprite: minerSequence[index & 7].
@@ -128,30 +146,21 @@ pub(crate) fn miner_draw_sprite(pos: i32, paper: u8, ink: u8, index: i32) {
     video_draw_sprite(pos, &MINER_SPRITE[row], paper, ink);
 }
 
-// MINER_STORE is used for save/restore of miner state across room transitions.
-thread_local! {
-    static MINER_STORE: RefCell<Miner> = RefCell::new(Miner::default());
-}
-
 pub(crate) fn miner_restore(miner: &mut Miner) {
-    MINER_STORE.with(|stored| {
-        *miner = *stored.borrow();
+    MINER_FX.with(|fx| {
+        *miner = fx.borrow().store;
     });
 }
 
 pub(crate) fn miner_save(miner: &Miner) {
-    MINER_STORE.with(|stored| {
-        *stored.borrow_mut() = *miner;
-    });
-
-    MINER_FRAME.with(|c| {
-        c.set(
-            if GAME_STATE.level.load(Ordering::Relaxed) == NIGHTMAREROOM {
-                8
-            } else {
-                0
-            },
-        )
+    MINER_FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        fx.store = *miner;
+        fx.frame = if GAME_STATE.level.load(Ordering::Relaxed) == NIGHTMAREROOM {
+            8
+        } else {
+            0
+        };
     });
 }
 
@@ -563,7 +572,7 @@ pub(crate) fn miner_drawer(miner: &Miner) {
         }
     }
 
-    let row = MINER_FRAME.with(Cell::get)
+    let row = MINER_FX.with(|fx| fx.borrow().frame)
         + miner
             .dir
             .sprite_row(usize::try_from(miner.frame).expect("frame 0..=3"));

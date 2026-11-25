@@ -1204,11 +1204,15 @@ static ROBOT_START: [[Robot; 8]; 60] = [
     ], // room 59
 ];
 
-// Live robot state for the current room (C `robotThis[8]`). Private to this
-// module; the C `curRobot` cursor has no equivalent — handlers receive their
-// robot as a parameter instead.
+// Live robot state for the current room (C `robotThis[8]`), in one struct.
+// Private to this module; the C `curRobot` cursor has no equivalent —
+// handlers receive their robot as a parameter instead.
+struct RobotsState {
+    this: [Robot; 8],
+}
+
 thread_local! {
-    static ROBOT_THIS: RefCell<[Robot; 8]> = const { RefCell::new([NOROBOT; 8]) };
+    static ROBOTS: RefCell<RobotsState> = const { RefCell::new(RobotsState { this: [NOROBOT; 8] }) };
 }
 
 // --- Movement handlers ------------------------------------------------------
@@ -1351,16 +1355,16 @@ pub(crate) fn robots_ticker(miner: &Miner) {
     // clock writes in do_game_ticker run after robots_ticker returns), so
     // this is unobservable versus loading inside each Maria step.
     let clock_ticks = GAME_STATE.clock_ticks.load(Ordering::Relaxed);
-    ROBOT_THIS.with(|robots| {
-        for robot in robots.borrow_mut().iter_mut() {
+    ROBOTS.with(|robots| {
+        for robot in robots.borrow_mut().this.iter_mut() {
             robot.step(miner, clock_ticks);
         }
     });
 }
 
 pub(crate) fn robots_drawer() {
-    ROBOT_THIS.with(|robots| {
-        for robot in robots.borrow().iter() {
+    ROBOTS.with(|robots| {
+        for robot in robots.borrow().this.iter() {
             robot.draw();
         }
     });
@@ -1382,13 +1386,13 @@ fn robots_for(level: i32, maria_done: bool) -> [Robot; 8] {
 pub(crate) fn robots_init() {
     let level = GAME_STATE.level.load(Ordering::Relaxed);
     let maria_done = GAME_STATE.mode() == GameMode::Maria;
-    ROBOT_THIS.with(|robots| *robots.borrow_mut() = robots_for(level, maria_done));
+    ROBOTS.with(|robots| robots.borrow_mut().this = robots_for(level, maria_done));
 }
 
 pub(crate) fn robots_flush() {
     // The Bathroom's toilet (slot 1) switches to its running frames (2 & 3).
-    ROBOT_THIS.with(|robots| {
-        robots.borrow_mut()[1].anim = FrameAnim {
+    ROBOTS.with(|robots| {
+        robots.borrow_mut().this[1].anim = FrameAnim {
             toggle: 0, // slow down the animation
             index: 2,
             mask: 0b011,

@@ -4930,20 +4930,29 @@ static LEVEL_DATA: [LevelData; 60] = [
     },
 ];
 
-// Mutable state derived from the immutable LEVEL_DATA source of truth.
-// Main-thread only, so thread-local RefCells need no unsafe.
+// Mutable state derived from the immutable LEVEL_DATA source of truth, in
+// one struct (main-thread only, so the thread-local RefCell needs no
+// unsafe).
+struct LevelsFx {
+    active: [LevelData; 60],
+    convey_rotate: [usize; 2],
+    tile: [Tile; LEVEL_TILES],
+}
+
 thread_local! {
-    static ACTIVE_LEVELS: RefCell<[LevelData; 60]> = RefCell::new(LEVEL_DATA);
-    static CONVEY_ROTATE: RefCell<[usize; 2]> = const { RefCell::new([0; 2]) };
-    static LEVEL_TILE: RefCell<[Tile; LEVEL_TILES]> = const { RefCell::new([const {
-        Tile {
-            tile_type: TileType::Space,
-            gfx: [0u8; 8],
-            paper: [0; 3],
-            ink: [0; 3],
-            draw_mode: DrawMode::Tile,
-        }
-    }; LEVEL_TILES]) };
+    static LEVELS_FX: RefCell<LevelsFx> = RefCell::new(LevelsFx {
+        active: LEVEL_DATA,
+        convey_rotate: [0; 2],
+        tile: [const {
+            Tile {
+                tile_type: TileType::Space,
+                gfx: [0u8; 8],
+                paper: [0; 3],
+                ink: [0; 3],
+                draw_mode: DrawMode::Tile,
+            }
+        }; LEVEL_TILES],
+    });
 }
 
 static GFX_SPACE: [u8; 8] = [0u8; 8];
@@ -4964,8 +4973,8 @@ struct Tile {
 }
 
 pub(crate) fn level_set_border() {
-    LEVEL_TILE.with(|tiles| {
-        let t = &mut tiles.borrow_mut()[0];
+    LEVELS_FX.with(|fx| {
+        let t = &mut fx.borrow_mut().tile[0];
         system_border(t.ink[0]);
         t.ink[0] = (t.ink[0] + 3) & 0xf;
     });
@@ -4985,8 +4994,8 @@ pub(crate) fn level_item_count() -> i32 {
 }
 
 fn restore_items() {
-    ACTIVE_LEVELS.with(|a| {
-        let levels = &mut *a.borrow_mut();
+    LEVELS_FX.with(|fx| {
+        let levels = &mut fx.borrow_mut().active;
         *levels = LEVEL_DATA;
         for level in levels.iter_mut() {
             for &item in level.item.iter().take(level.item_count) {
@@ -5022,13 +5031,11 @@ fn do_flash(tile: &mut Tile) {
 pub(crate) fn level_erase_item(tile: i32) {
     let tile = usize::try_from(tile).expect("item tile is non-negative");
     let level = game_level();
-    let attr = ACTIVE_LEVELS.with(|a| {
-        let mut a = a.borrow_mut();
-        a[level].data[tile] = 0;
-        a[level].info[0].attr
-    });
-    LEVEL_TILE.with(|tiles| {
-        let t = &mut tiles.borrow_mut()[tile];
+    LEVELS_FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        fx.active[level].data[tile] = 0;
+        let attr = fx.active[level].info[0].attr;
+        let t = &mut fx.tile[tile];
         t.tile_type = TileType::Space;
         t.gfx = GFX_SPACE;
         t.paper[0] = u8::try_from(attr >> 4).expect("attr high nibble fits u8");
@@ -5071,7 +5078,7 @@ pub(crate) fn level_get_tile_ramp(tile: i32) -> TileType {
         return TileType::Space;
     }
     let tile = usize::try_from(tile).expect("guarded to 0..512");
-    tile_type_ramp_for(LEVEL_TILE.with(|t| t.borrow()[tile].tile_type))
+    tile_type_ramp_for(LEVELS_FX.with(|fx| fx.borrow().tile[tile].tile_type))
 }
 
 pub(crate) fn level_get_tile_type(tile: i32, air: i32, jump: i32) -> TileType {
@@ -5079,14 +5086,15 @@ pub(crate) fn level_get_tile_type(tile: i32, air: i32, jump: i32) -> TileType {
         return TileType::Space;
     }
     let tile = usize::try_from(tile).expect("guarded to 0..512");
-    let raw = LEVEL_TILE.with(|t| t.borrow()[tile].tile_type);
+    let raw = LEVELS_FX.with(|fx| fx.borrow().tile[tile].tile_type);
     tile_type_for(raw, air, jump)
 }
 
 pub(crate) fn level_ticker() {
-    let (left_offset, right_offset) = CONVEY_ROTATE.with(|c| (c.borrow()[0], c.borrow()[1]));
-    LEVEL_TILE.with(|tiles| {
-        for t in tiles.borrow_mut().iter_mut() {
+    LEVELS_FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        let (left_offset, right_offset) = (fx.convey_rotate[0], fx.convey_rotate[1]);
+        for t in fx.tile.iter_mut() {
             match t.tile_type {
                 TileType::ConveyL | TileType::RampLC => {
                     t.gfx[left_offset] = t.gfx[left_offset].rotate_right(2);
@@ -5102,8 +5110,9 @@ pub(crate) fn level_ticker() {
 
 // game.c
 pub(crate) fn level_drawer() {
-    LEVEL_TILE.with(|tiles| {
-        for (cell, t) in tiles.borrow_mut().iter_mut().enumerate() {
+    LEVELS_FX.with(|fx| {
+        let tiles = &mut fx.borrow_mut().tile;
+        for (cell, t) in tiles.iter_mut().enumerate() {
             match t.draw_mode {
                 DrawMode::Tile => do_tile(cell, t),
                 DrawMode::Item => {
@@ -5123,35 +5132,39 @@ pub(crate) fn level_drawer() {
 pub(crate) fn level_init() {
     let level_idx = game_level();
 
-    ACTIVE_LEVELS.with(|a| {
-        let a = a.borrow();
-        let level = &a[level_idx];
+    LEVELS_FX.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        // Bind the fields directly: through RefMut's Deref the borrow
+        // checker cannot see that active/tile/convey_rotate are disjoint.
+        let LevelsFx {
+            active,
+            tile,
+            convey_rotate,
+        } = &mut *fx;
+        let level = &active[level_idx];
 
         let mut item: u8 = 0;
-        LEVEL_TILE.with(|tiles| {
-            let mut tiles = tiles.borrow_mut();
-            for (cell, t) in tiles.iter_mut().enumerate() {
-                let last_data = usize::try_from(level.data[cell]).expect("tile index 0..=9");
-                let info = &level.info[last_data];
+        for (cell, t) in tile.iter_mut().enumerate() {
+            let last_data = usize::try_from(level.data[cell]).expect("tile index 0..=9");
+            let info = &level.info[last_data];
 
-                t.tile_type = info.tile_type;
-                t.gfx = level.gfx[last_data];
-                t.paper[0] = ((info.attr >> 4) & 0xf) as u8;
-                t.ink[0] = (info.attr & 0xf) as u8;
-                t.draw_mode = DrawMode::Tile;
-                if t.tile_type == TileType::Item {
-                    t.ink[0] = (item & 3) + 3;
-                    item += 1;
-                    t.draw_mode = DrawMode::Item;
-                } else if info.attr & 0x100 != 0 {
-                    t.paper[1] = t.ink[0];
-                    t.ink[1] = t.paper[0];
-                    t.draw_mode = DrawMode::Flash;
-                }
-                t.paper[2] = t.paper[0];
-                t.ink[2] = t.ink[0];
+            t.tile_type = info.tile_type;
+            t.gfx = level.gfx[last_data];
+            t.paper[0] = ((info.attr >> 4) & 0xf) as u8;
+            t.ink[0] = (info.attr & 0xf) as u8;
+            t.draw_mode = DrawMode::Tile;
+            if t.tile_type == TileType::Item {
+                t.ink[0] = (item & 3) + 3;
+                item += 1;
+                t.draw_mode = DrawMode::Item;
+            } else if info.attr & 0x100 != 0 {
+                t.paper[1] = t.ink[0];
+                t.ink[1] = t.paper[0];
+                t.draw_mode = DrawMode::Flash;
             }
-        });
+            t.paper[2] = t.paper[0];
+            t.ink[2] = t.ink[0];
+        }
 
         // Find conveyor direction from info array directly
         let conv_dir = level
@@ -5160,12 +5173,9 @@ pub(crate) fn level_init() {
             .position(|i| i.tile_type == TileType::ConveyL);
         let dir: usize = if conv_dir.is_some() { 0 } else { 2 };
 
-        // CONVEY_ROTATE originally stored byte offsets into gfx[2]. Now stores tile indices
-        CONVEY_ROTATE.with(|c| {
-            let mut c = c.borrow_mut();
-            c[0] = dir;
-            c[1] = 2 - dir;
-        });
+        // convey_rotate originally stored byte offsets into gfx[2]. Now stores tile indices
+        convey_rotate[0] = dir;
+        convey_rotate[1] = 2 - dir;
 
         video_pixel_fill(129 * WIDTH, 8 * WIDTH);
 

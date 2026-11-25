@@ -7,7 +7,7 @@ use crate::levels::level_dir;
 use crate::video::{
     VIDEO_PIXEL, buf_index, video_draw_rope_seg, video_draw_rope_seg_inner, video_pixel_has_willy,
 };
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 
 const ROPE_SEGS: i32 = 33;
@@ -160,13 +160,18 @@ struct RopeState {
     /// (false = old 0). Flips each time the swing crosses pos == 0.
     side: bool,
     ink: u8,
+    /// Whether the current room has a rope, set by rope_init per room. The
+    /// old ROPE_TICKER/ROPE_DRAWER fn-pointer slots collapse into this one
+    /// flag: when set, rope_tick/rope_draw run the rope handlers; when
+    /// clear they do nothing.
+    active: bool,
 }
 
 thread_local! {
     // Nothing outside the main thread reads the rope state (the audio
-    // thread uses AUDIO_STATE exclusively — AGENTS.md Audio Model), so
+    // thread uses AUDIO_STATE exclusively - AGENTS.md Audio Model), so
     // plain fields behind a thread-local RefCell, the same pattern as
-    // robots.rs's ROBOT_THIS.
+    // robots.rs's robot state.
     static ROPE: RefCell<RopeState> = const {
         RefCell::new(RopeState {
             dir: SwingDir::Left,
@@ -175,21 +180,14 @@ thread_local! {
             x: 0,
             side: false,
             ink: 0,
+            active: false,
         })
     };
 }
 
-// Whether the current room has a rope, set by rope_init per room. The old
-// ROPE_TICKER/ROPE_DRAWER fn-pointer slots collapse into this one flag:
-// when set, rope_tick/rope_draw run the rope handlers; when clear they do
-// nothing.
-thread_local! {
-    static ROPE_ACTIVE: Cell<bool> = const { Cell::new(false) };
-}
-
 /// Tick the rope if the current room has one (called from the game ticker).
 pub(crate) fn rope_tick() {
-    if ROPE_ACTIVE.with(Cell::get) {
+    if ROPE.with(|s| s.borrow().active) {
         do_rope_ticker();
     }
 }
@@ -197,7 +195,7 @@ pub(crate) fn rope_tick() {
 /// Draw the rope if the current room has one (called from the game drawer,
 /// which holds the one miner lock).
 pub(crate) fn rope_draw(miner: &mut Miner) {
-    if ROPE_ACTIVE.with(Cell::get) {
+    if ROPE.with(|s| s.borrow().active) {
         do_rope_drawer(miner);
     }
 }
@@ -323,7 +321,7 @@ pub(crate) fn rope_init() {
         SWIMMINGPOOL => (16, 7),
         THEBEACH => (14, 5),
         _ => {
-            ROPE_ACTIVE.with(|c| c.set(false));
+            ROPE.with(|s| s.borrow_mut().active = false);
             return;
         }
     };
@@ -336,7 +334,6 @@ pub(crate) fn rope_init() {
         rope.pos = 34;
         rope.side = false;
         rope.hold = false;
+        rope.active = true;
     });
-
-    ROPE_ACTIVE.with(|c| c.set(true));
 }
