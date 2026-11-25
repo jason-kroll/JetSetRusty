@@ -118,7 +118,8 @@ impl Key {
             44 => Key::Mute,
             45 => Key::Else,
             46 => Key::None,
-            _ => unreachable!("GAME_STATE.input stores Key discriminants 0..=46 only"),
+            // 36/37/39/41 are C's KEY_U/V/X/Z, which have no Rust variant.
+            _ => unreachable!("GAME_STATE.input stores Key discriminants only"),
         }
     }
 

@@ -32,7 +32,7 @@ Screen     — the current screen + phase (Loader/Codes/Title/Game/Die/GameOver)
 Pending    — a one-shot transition queued for the start of the next frame
 ```
 
-This is one `Copy` `Dispatch { screen, pending }` in a `thread_local! Cell` in `dispatch.rs`, behind safe accessors (`set_screen`, `queue_pending`, `with_dispatch`), plus the `GAME_INPUT`/`VIDEO_FLASH` `pub(crate)` thread-local statics in `game_main.rs` (read/written directly with `.with(...)`); it is main-thread only, so no synchronization is needed. A transition works by assigning the state: `queue_pending(Pending::Enter(Screen::Title(..)))` fires at the next frame's step 1, while `set_screen(..)` is visible to later handler reads in the same frame. (This replaced the C-era `EVENT` fn-pointer slots — `Option<fn()>` globals mutated at runtime — in the `FN-POINTER-DISPATCH` plan.)
+This is one `Copy` `Dispatch { screen, pending }` in a `thread_local! Cell` in `dispatch.rs`, behind safe accessors (`set_screen`, `queue_pending`, `with_dispatch`), plus the current input key and the flash flag, which live in `GAME_STATE` (`input()`/`set_input()` and `flash`); it is main-thread only, so no synchronization is needed. A transition works by assigning the state: `queue_pending(Pending::Enter(Screen::Title(..)))` fires at the next frame's step 1, while `set_screen(..)` is visible to later handler reads in the same frame. (This replaced the C-era `EVENT` fn-pointer slots — `Option<fn()>` globals mutated at runtime — in the `FN-POINTER-DISPATCH` plan.)
 
 ### Ported to Rust (`src/*.rs`)
 
@@ -45,7 +45,7 @@ This is one `Copy` `Dispatch { screen, pending }` in a `thread_local! Cell` in `
 | `common.rs` | `WIDTH=256`, `HEIGHT=192`, `Key` enum |
 | `video.rs` | Full rendering engine — `videoPixel` buffer, sprite drawing, two character sets (8px/128-char and 16px/96-char) |
 | `misc.rs` | 16-color `VIDEO_COLOUR` palette, `Timer` struct, `video_viewport` |
-| `rng.rs` | Safe-Rust vendoring of glibc's TYPE_3 `rand`/`srand` (wall-clock seed in live play, fixed seed in replay), pinned to libc's exact sequence by unit tests plus the golden replays |
+| `rng.rs` | Safe-Rust vendoring of glibc's TYPE_3 `rand`/`srand` (wall-clock seed in live play, fixed seed in replay), pinned to libc's exact sequence by unit tests plus the golden replays; the generator itself lives in `GAME_STATE.rng` |
 | `cheat.rs` | "writetyper" cheat detection, level selection (rooms 0-59 via 30 keys, Shift adds 30). The cheat flag lives in `GAME_STATE.cheat_enabled` (the old `static mut cheatEnabled` is gone). |
 | `die.rs` | Death animation and life-loss sequence |
 | `audio.rs` | Square-wave synth — 8-channel mixer (3 SFX + 5 music), polyphonic sequencer, stereo panning |
@@ -57,7 +57,7 @@ This is one `Copy` `Dispatch { screen, pending }` in a `thread_local! Cell` in `
 | `codes.rs` | Copy-protection code entry and validation |
 | `game.rs` | Port of `game.c`/`game.h` — complete (no `unimplemented!()` stubs). Owns `do_game_ticker`, `do_game_drawer`, `game_init_room`, `clock_ticker`, `game_change_level`, `game_game_reset`, `game_pause`, and the `GAME_STATE` model (see below) — now the single source of truth for shared game state. Calls robot physics (`robots_*`) — the Rust impls in `robots.rs`, imported directly. |
 | `miner.rs` | Port of `miner.c` — Willy physics (`miner_*`): input, jump/fall/walk, ramps/conveyors, collision, item pickup, sprite rendering. Willy's state (`minerWilly` / `minerWillyRope` / `minerAttrSplit`) has been **dissolved into `GAME_STATE`** (the `miner` mutex plus the `miner_willy_rope` / `miner_attr_split` atomics); no shared globals remain here. The `miner_*` entry points are plain `pub(crate) fn`s taking `&mut Miner`/`&Miner` from the caller's pass lock — except `miner_init`, which locks itself and is called from `title.rs`. |
-| `robots.rs` | Port of `robots.c` — the guardians: per-room hostile sprites, the toilet, Maria, the two screen-crossing arrows. Robot state (`robotThis[8]`, the `curRobot` cursor) is Rust-private in a thread-local `RefCell`; each robot's movement/draw behaviour is a `Move`/`Draw` enum matched in `Robot::step`/`draw`; the five `robots_*` entry points are plain `pub(crate) fn`s. Reads `level`, `mode`, and `clock_ticks` directly from `GAME_STATE`; the ticker receives Willy as `&Miner` from the caller's single pass lock. |
+| `robots.rs` | Port of `robots.c` — the guardians: per-room hostile sprites, the toilet, Maria, the two screen-crossing arrows. Robot state (`robotThis[8]`, the `curRobot` cursor) is Rust-private in a thread-local `RefCell<RobotsState>`; each robot's movement/draw behaviour is a `Move`/`Draw` enum matched in `Robot::step`/`draw`; the five `robots_*` entry points are plain `pub(crate) fn`s. Reads `level`, `mode`, and `clock_ticks` directly from `GAME_STATE`; the ticker receives Willy as `&Miner` from the caller's single pass lock. |
 
 ### Migration status — Milestone 2 complete
 
@@ -76,7 +76,7 @@ Note: `src/` is now **pure Rust** — no `.c`/`.h` files remain there. The compl
 
 ### GAME_STATE — the single source of truth (read before touching `game.rs`)
 
-`GAME_STATE` is a `LazyLock<GameState>` holding all shared game state; it is now the **authoritative store, not a shadow.** `GameState` mixes cheap `Atomic*` fields (`level`, `lives`, `frame`, `clock_ticks`, `item_count`, `mode`, `music`, `miner_willy_rope`, `miner_attr_split`, …) with `Mutex<>` fields for the compound ones (`miner`, `timer`) plus `score_clock`; `level_border` is now the `LEVEL_BORDER` const and `score_items` an `AtomicU8`. Every reader and writer is Rust and references `GAME_STATE` directly.
+`GAME_STATE` is a `LazyLock<GameState>` holding all shared game state; it is now the **authoritative store, not a shadow.** `GameState` mixes cheap `Atomic*` fields (`level`, `lives`, `frame`, `flash`, `clock_ticks`, `item_count`, `mode`, `music`, `audio_pan_x`, `miner_willy_rope`, `miner_attr_split`, …) with `Mutex<>` fields for the compound ones (`miner`, `timer`, `rng`) plus `score_clock`; `level_border` is now the `LEVEL_BORDER` const, `score_items` an `AtomicU8`, and the input key a private `AtomicU8` behind the `input()`/`set_input()` accessors (like `mode`). Every reader and writer is Rust and references `GAME_STATE` directly. The remaining `thread_local!`s are one struct per module (`MinerFx`, `TitleFx`, `GameOverFx`, `LoaderFx`, `LevelsFx`, `RobotsState`, `RopeState`, `CodesState`, `Dispatch`, plus the SDL/replay infrastructure in `game_main.rs`) — see `plans/CONSOLIDATE-THREAD-LOCALS.md`.
 
 **Historical sync model (deleted):** the port used to keep shared state in C-ABI globals and mirror it into `GAME_STATE` via two bridge functions — `sync_c_to_rust()` (globals → shadow) and `sync_rust_to_c()` (shadow → globals) — bracketing each Rust function that touched shared state. With every global dissolved they became no-ops and were removed. Old commits and memories that mention them describe that era.
 
@@ -102,7 +102,7 @@ Everything else is Rust-to-Rust and idiomatically named: there are no `allow` at
 - 8 channels: indices 0–2 are SFX slots, 3–7 are music channels
 - Square wave oscillator: MSB of `phase` (u32) selects between two amplitude values
 - Music scores are `&[i16]` slices with events encoded as `(channel | type, note, duration)` triplets; `EV_END` terminates and either loops (`MUS_PLAY`) or stops (`MUS_STOP`)
-- `audio_pan_x` (a thread-local `Cell` in `audio.rs`, main-thread only) controls stereo position for SFX; `audio_music_playing` is an `AtomicBool` polled by the loader/title screens. The rest of the mixer state lives behind one `Mutex<AudioState>` shared with the main thread
+- `audio_pan_x` (a `GAME_STATE` atomic, main-thread only) controls stereo position for SFX; `audio_music_playing` is an `AtomicBool` polled by the loader/title screens. The rest of the mixer state lives behind one `Mutex<AudioState>` shared with the main thread
 
 ### Frame pacing
 
