@@ -122,8 +122,9 @@ use crate::audio::{audio_init, audio_output};
 // remains in the crate.
 
 // ---- Dispatcher state -------------------------------------------------------
-// The screen state machine lives in dispatch.rs (one Copy Dispatch in a
-// thread-local Cell). What remains here is platform state (event pump,
+// The screen state machine lives in dispatch.rs (one Copy `Dispatch` owned
+// by `Game` as game.dispatch, since OWNED-GAME-STATE Phase 3). What remains
+// here is platform state (event pump,
 // framebuffer, joystick, replay-held keys): main-thread only (the SDL audio
 // callback never touches it), so thread-local cells are sound and need no
 // unsafe. This replaces the old #[no_mangle] static mut globals from the C
@@ -371,8 +372,8 @@ pub(crate) fn game_frame(
             crate::dispatch::run_responder(game, input);
         }
     }
-    crate::dispatch::run_ticker();
-    crate::dispatch::run_drawer();
+    crate::dispatch::run_ticker(game);
+    crate::dispatch::run_drawer(game);
     // timer_flash keeps rate == 0 (25 / (TICKRATE * 8) = 25/480), so
     // timer_update returns only 0 or 1 and `!= 0` is the exact bool flip.
     GAME_STATE

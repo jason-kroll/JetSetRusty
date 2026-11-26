@@ -1,6 +1,6 @@
 # PLAN: replace the GAME_STATE static with an owned `Game`
 
-> **PHASES 1-2 COMPLETE - in progress.** The post-Phase-1 checkpoint is resolved: continue with Phases 2-6 (decision recorded 2026-11-26 in *Checkpoint after Phase 1* below and in plans/TARGET-ARCHITECTURE.md roadmap step 1). Commit list in *Status* at the bottom.
+> **PHASES 1-3 COMPLETE - in progress.** The post-Phase-1 checkpoint is resolved: continue with Phases 2-6 (decision recorded 2026-11-26 in *Checkpoint after Phase 1* below and in plans/TARGET-ARCHITECTURE.md roadmap step 1). Commit list in *Status* at the bottom.
 
 Task: replace `static GAME_STATE: LazyLock<GameState>` (game.rs:222), a
 process-global of 17 atomics and 4 mutexes, with a plain
@@ -821,7 +821,7 @@ stands. It also missed that 802's `mode` writes are read by 824's path
 (`robots_init`, robots.rs:1388); that is now in *Why*, and its
 conclusion (harmless) stands.
 
-## Status: PHASES 1-2 COMPLETE (Phases 3-6 next)
+## Status: PHASES 1-3 COMPLETE (Phases 4-6 next)
 
 Gates green after each commit (`cargo fmt --check`, `cargo clippy
 --all-targets --locked -- -D warnings`, `cargo test --locked`,
@@ -845,6 +845,21 @@ Gates green after each commit (`cargo fmt --check`, `cargo clippy
   two steps that reach the rng (`codes_enter` and the codes responder
   re-roll). Unit tests stay at 68 (the rng test's vectors are
   unchanged; only its calls moved onto a local `GlibcRand`).
+- `e754746` P3: fold `Dispatch` into `Game` (the plumbing commit).
+  `game.dispatch: Dispatch` with `Dispatch::new()` reproducing the old
+  thread-local's boot value (loader screen + queued loader enter);
+  `set_screen`/`queue_pending` are methods on `Dispatch`;
+  `dispatch()`/`with_dispatch`/the `DISPATCH` thread-local deleted.
+  All four `run_*` take `&mut Game` and read a fresh
+  `game.dispatch.screen` copy at entry, so the same-frame visibility
+  rule is unchanged. Handlers that reach a dispatch write take `game`
+  (game.rs: game_init_room, game_pause, do_game_responder,
+  game_cheat_enabled, game_change_level, do_draw_once, do_game_drawer,
+  do_game_ticker, clock_ticker; miner.rs: do_miner_ticker,
+  miner_ticker, miner_drawer, move_left_right; cheat.rs,
+  title.rs, loader.rs, die.rs, gameover.rs handlers); the rest stay
+  game-less per the unused_variables stop signal. game.rs's
+  `let game = &*GAME_STATE` locals renamed to `state`.
 
 Phase 2 review (reviewer-p2 subagent, reviewer.toml profile): verdict
 ACCEPT, no critical findings, no warnings. It verified seeding
@@ -857,6 +872,17 @@ stay game-less, and that the rng.rs/dispatch.rs test rewrites are
 equivalent. Nothing applied except its wording fix to the Phase 2
 bullet above. Its one coverage note: the Attempt::Second re-roll in
 codes.rs is golden-uncovered (recorded in the commit message).
+
+Phase 3 review (reviewer-p3 subagent, reviewer.toml profile): verdict
+ACCEPT-WITH-CHANGES, no behavioural defect. It verified the timing
+contract is exactly the old Cell semantics (every dispatch read is at
+the same entry point as the old `Cell::get`; writes as immediate as
+the old copy-in), that `Dispatch::new()` is field-identical to the
+removed initializer, that all 29 external set_screen/queue_pending
+sites map 1:1 onto game.dispatch methods, that no fn got an unused
+`game` param, and that no miner re-lock is reachable under the held
+guard. Applied: the stale game_main.rs comment about the dispatch
+thread-local, and one em-dash in the new impl block.
 
 Phase 1 review (fresh Sonnet subagent, reviewer.md prompt): no critical
 findings, no warnings. It verified responder-only reads of `input`, a

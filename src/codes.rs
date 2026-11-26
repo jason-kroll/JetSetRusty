@@ -2,7 +2,7 @@
 
 use crate::common::Key::{Enter, Escape, K1, K2, K3, K4};
 use crate::common::{HEIGHT, Key, WIDTH};
-use crate::dispatch::{Pending, Screen, TitlePhase, queue_pending};
+use crate::dispatch::{Pending, Screen, TitlePhase};
 use crate::game::{GAME_STATE, Game};
 use crate::game_main::{do_quit, system_border};
 use crate::rng::GlibcRand;
@@ -16,7 +16,7 @@ thread_local! {
 }
 
 pub(crate) fn do_codes_responder(game: &mut Game, key: Key) {
-    CODES_STATE.with(|c| c.borrow_mut().do_codes_responder(key, &mut game.rng));
+    CODES_STATE.with(|c| c.borrow_mut().do_codes_responder(key, game));
 }
 
 pub(crate) fn do_codes_ticker() {
@@ -136,7 +136,7 @@ impl CodesState {
     }
 
     // b"" byte-string literals carry the interior nul bytes these control strings need
-    fn do_codes_responder(&mut self, key: Key, rng: &mut GlibcRand) {
+    fn do_codes_responder(&mut self, key: Key, game: &mut Game) {
         match key {
             K1 => self.key = CodesKey::Digit(1), // blue
             K2 => self.key = CodesKey::Digit(2), // red
@@ -154,7 +154,8 @@ impl CodesState {
                     | self.code_val(3, 0);
 
                 if entered == self.needed {
-                    queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
+                    game.dispatch
+                        .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
                     return;
                 }
 
@@ -169,7 +170,7 @@ impl CodesState {
                     b"\x01\x00\x02\x05Sorry, try code at location     \x00",
                 );
                 self.attempt = Attempt::Second;
-                self.get_code(rng);
+                self.get_code(&mut game.rng);
             }
 
             Escape => do_quit(),

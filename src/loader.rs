@@ -1,7 +1,7 @@
 use crate::audio::{MusicScore, audio_music, audio_music_playing};
 use crate::common::{HEIGHT, WIDTH};
-use crate::dispatch::{LoaderPhase, Pending, Screen, TitlePhase, queue_pending, set_screen};
-use crate::game::GAME_STATE;
+use crate::dispatch::{LoaderPhase, Pending, Screen, TitlePhase};
+use crate::game::{GAME_STATE, Game};
 use crate::game_main::system_border;
 use crate::video::{video_pixel_paper_fill, video_text_width, video_write, video_write_large};
 
@@ -28,11 +28,12 @@ thread_local! {
 const PAPER_ARG_SLOT: usize = 1;
 const INK_ARG_SLOT: usize = 3;
 
-pub(crate) fn do_loader_responder() {
-    queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)))
+pub(crate) fn do_loader_responder(game: &mut Game) {
+    game.dispatch
+        .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)))
 }
 
-pub(crate) fn do_loader_ticker() {
+pub(crate) fn do_loader_ticker(game: &mut Game) {
     // Matches C's post-increment: transition when value was 256
     let ticks = LOADER_FX.with(|fx| {
         let mut fx = fx.borrow_mut();
@@ -48,7 +49,7 @@ pub(crate) fn do_loader_ticker() {
         ticks
     });
     if ticks == 256 {
-        queue_pending(Pending::Enter(Screen::Codes));
+        game.dispatch.queue_pending(Pending::Enter(Screen::Codes));
     }
 }
 
@@ -56,7 +57,7 @@ pub(crate) fn do_loader_drawer3() {
     LOADER_FX.with(|fx| video_write_large(6 * 8, 11 * 8, &fx.borrow().text[..]));
 }
 
-pub(crate) fn do_loader_drawer2() {
+pub(crate) fn do_loader_drawer2(game: &mut Game) {
     if audio_music_playing() {
         return;
     }
@@ -76,10 +77,10 @@ pub(crate) fn do_loader_drawer2() {
 
     do_loader_drawer3();
 
-    set_screen(Screen::Loader(LoaderPhase::Ready));
+    game.dispatch.set_screen(Screen::Loader(LoaderPhase::Ready));
 }
 
-pub(crate) fn do_loader_drawer1() {
+pub(crate) fn do_loader_drawer1(game: &mut Game) {
     system_border(0x1);
     video_pixel_paper_fill(0, WIDTH * HEIGHT, 0x1);
 
@@ -100,5 +101,5 @@ pub(crate) fn do_loader_drawer1() {
     );
 
     audio_music(MusicScore::Loader, true);
-    set_screen(Screen::Loader(LoaderPhase::Bar));
+    game.dispatch.set_screen(Screen::Loader(LoaderPhase::Bar));
 }

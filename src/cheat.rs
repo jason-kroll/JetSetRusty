@@ -1,6 +1,6 @@
 use crate::common::Key;
-use crate::dispatch::{Pending, queue_pending};
-use crate::game::{FIRSTLANDING, GAME_STATE, game_cheat_enabled, game_pause};
+use crate::dispatch::Pending;
+use crate::game::{FIRSTLANDING, GAME_STATE, Game, game_cheat_enabled, game_pause};
 use crate::game_main::system_is_key;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -61,7 +61,7 @@ pub(crate) fn cheat_handler() -> CheatHandler {
     }
 }
 
-pub(crate) fn cheat_level_select() {
+pub(crate) fn cheat_level_select(game: &mut Game) {
     let mut level: i32 = 0;
 
     for (i, &key) in LEVEL_KEYS.iter().enumerate() {
@@ -72,7 +72,7 @@ pub(crate) fn cheat_level_select() {
     }
 
     if !system_is_key(Key::Enter) {
-        game_pause(false);
+        game_pause(game, false);
         return;
     }
 
@@ -91,7 +91,7 @@ pub(crate) fn cheat_level_select() {
 
     GAME_STATE.level.store(level, Ordering::Relaxed);
 
-    queue_pending(Pending::ReinitRoom);
+    game.dispatch.queue_pending(Pending::ReinitRoom);
 }
 
 /// Progress through CHEAT_CODE after one input: one past the matched letter
@@ -107,7 +107,7 @@ fn code_progress(pos: usize, key: Key) -> usize {
     }
 }
 
-pub(crate) fn cheat_code_entry(key: Key) {
+pub(crate) fn cheat_code_entry(game: &mut Game, key: Key) {
     static CHEAT_POS: AtomicUsize = AtomicUsize::new(0);
 
     let y = GAME_STATE
@@ -129,7 +129,7 @@ pub(crate) fn cheat_code_entry(key: Key) {
         // Matches C: Game_Pause(0) on every non-advancing input — the
         // responder consumes any keystroke, and a stray key closes the
         // pause screen.
-        game_pause(false);
+        game_pause(game, false);
         return;
     }
 
@@ -137,7 +137,7 @@ pub(crate) fn cheat_code_entry(key: Key) {
         return;
     }
 
-    game_cheat_enabled();
+    game_cheat_enabled(game);
 }
 
 #[cfg(test)]

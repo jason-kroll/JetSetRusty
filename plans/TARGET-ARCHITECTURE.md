@@ -232,7 +232,8 @@ Ownership comes first, because the seams and the types need an owner
 to attach to.
 
 1. **OWNED-GAME-STATE Phases 2-6.** `GAME_STATE` becomes an owned
-   `Game`. Phases 1-2 are done (`64511b7`, `e55b480`, `31c7977`). The plan's
+   `Game`. Phases 1-3 are done (`64511b7`, `e55b480`, `31c7977`,
+   `e754746`). The plan's
    free-function-with-`game`-parameter style is a deliberate
    *waypoint*: mechanical, small and verified. Converting
    `fn f(game: &mut Game)` into `impl Game { fn f(&mut self) }` later
@@ -280,6 +281,6 @@ per AGENTS.md.
 
 ## Status
 
-Steps done: OWNED-GAME-STATE Phases 1-2. The post-Phase-1 checkpoint
+Steps done: OWNED-GAME-STATE Phases 1-3. The post-Phase-1 checkpoint
 in that plan is resolved: continue with Phases 2-6 (this roadmap's
 step 1), decision recorded 2026-11-26.

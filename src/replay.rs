@@ -35,7 +35,7 @@
 
 use crate::audio::{audio_init, audio_output};
 use crate::common::{HEIGHT, WIDTH};
-use crate::dispatch::{GamePhase, Screen, set_screen};
+use crate::dispatch::{GamePhase, Screen};
 use crate::game::{Game, GameMode};
 use crate::game_main::{
     SAMPLERATE, TICKRATE, border_index, game_frame, game_running, map_keycode, set_replay_held,
@@ -246,7 +246,7 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
                         GAME_STATE.level.store(*v, Relaxed);
                         // Direct phase write (not Pending): game_init_room must
                         // run at this frame's step 4, like the old TICKER write.
-                        set_screen(Screen::Game(GamePhase::Init));
+                        game.dispatch.set_screen(Screen::Game(GamePhase::Init));
                     }
                     SetOp::Mode(m) => GAME_STATE.set_mode(*m),
                     SetOp::Lives(v) => GAME_STATE.lives.store(*v, Relaxed),

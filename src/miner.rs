@@ -9,9 +9,10 @@
 
 use crate::audio::audio_willy_sfx;
 use crate::common::Key;
-use crate::dispatch::{DiePhase, Pending, Screen, queue_pending};
+use crate::dispatch::{DiePhase, Pending, Screen};
 use crate::game::{
-    Direction, Facing, GAME_STATE, GameMode, Miner, NIGHTMAREROOM, game_change_level, game_got_item,
+    Direction, Facing, GAME_STATE, Game, GameMode, Miner, NIGHTMAREROOM, game_change_level,
+    game_got_item,
 };
 use crate::game_main::{
     system_is_joy_fire, system_is_joy_left, system_is_joy_right, system_is_key,
@@ -328,7 +329,7 @@ fn fall_step(air: i32, y: i32) -> FallStep {
     }
 }
 
-fn move_left_right(miner: &mut Miner) {
+fn move_left_right(game: &mut Game, miner: &mut Miner) {
     let mut y = 0;
     let mut offset = 0;
 
@@ -357,7 +358,7 @@ fn move_left_right(miner: &mut Miner) {
         }
 
         if miner.x == 30 * 8 {
-            game_change_level(Direction::Right, miner);
+            game_change_level(game, Direction::Right, miner);
             return;
         }
 
@@ -385,7 +386,7 @@ fn move_left_right(miner: &mut Miner) {
         }
 
         if miner.x == 0 {
-            game_change_level(Direction::Left, &mut *miner);
+            game_change_level(game, Direction::Left, &mut *miner);
             return;
         }
 
@@ -446,7 +447,7 @@ fn update_dir(convey_dir: Conveyor, miner: &mut Miner) {
     }
 }
 
-fn do_miner_ticker(miner: &mut Miner) {
+fn do_miner_ticker(game: &mut Game, miner: &mut Miner) {
     let convey_dir = Conveyor::None;
 
     if GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) > 0 {
@@ -463,7 +464,7 @@ fn do_miner_ticker(miner: &mut Miner) {
             &|t| level_get_tile_type(t, air, jump),
         ) {
             JumpOutcome::Above => {
-                game_change_level(Direction::Above, miner);
+                game_change_level(game, Direction::Above, miner);
                 return;
             }
             JumpOutcome::BumpHead { y, tile } => {
@@ -496,7 +497,7 @@ fn do_miner_ticker(miner: &mut Miner) {
                 }
 
                 if miner.jump != 13 && miner.jump != 16 {
-                    move_left_right(miner);
+                    move_left_right(game, miner);
                     return;
                 }
             }
@@ -507,21 +508,22 @@ fn do_miner_ticker(miner: &mut Miner) {
         let (air, jump) = (miner.air, miner.jump);
         match ground_check(miner.tile, air, &|t| level_get_tile_type(t, air, jump)) {
             GroundOutcome::Below => {
-                game_change_level(Direction::Below, &mut *miner);
+                game_change_level(game, Direction::Below, &mut *miner);
                 return;
             }
             GroundOutcome::HarmPass => {
-                move_left_right(miner);
+                move_left_right(game, miner);
                 return;
             }
             GroundOutcome::Die => {
-                queue_pending(Pending::Enter(Screen::Die(DiePhase::Init)));
+                game.dispatch
+                    .queue_pending(Pending::Enter(Screen::Die(DiePhase::Init)));
                 return;
             }
             GroundOutcome::Land { convey_dir } => {
                 miner.air = 0;
                 update_dir(convey_dir, miner);
-                move_left_right(miner);
+                move_left_right(game, miner);
                 return;
             }
             GroundOutcome::Fall => {}
@@ -529,7 +531,7 @@ fn do_miner_ticker(miner: &mut Miner) {
     }
 
     if miner.air == 1 {
-        move_left_right(miner);
+        move_left_right(game, miner);
         return;
     }
 
@@ -547,15 +549,15 @@ fn do_miner_ticker(miner: &mut Miner) {
     miner.tile += step.tile_add;
 }
 
-pub(crate) fn miner_ticker(miner: &mut Miner) {
-    do_miner_ticker(miner);
+pub(crate) fn miner_ticker(game: &mut Game, miner: &mut Miner) {
+    do_miner_ticker(game, miner);
 
     if miner.y < 0 {
-        game_change_level(Direction::Above, miner);
+        game_change_level(game, Direction::Above, miner);
     }
 }
 
-pub(crate) fn miner_drawer(miner: &Miner) {
+pub(crate) fn miner_drawer(game: &mut Game, miner: &Miner) {
     let (air, jump) = (miner.air, miner.jump);
     let mut offset = 0;
     let mut align = miner.align;
@@ -579,7 +581,8 @@ pub(crate) fn miner_drawer(miner: &Miner) {
         &MINER_SPRITE[row],
         GAME_STATE.miner_attr_split.load(Ordering::Relaxed),
     ) {
-        queue_pending(Pending::Enter(Screen::Die(DiePhase::Init)));
+        game.dispatch
+            .queue_pending(Pending::Enter(Screen::Die(DiePhase::Init)));
         return;
     }
 
@@ -587,7 +590,8 @@ pub(crate) fn miner_drawer(miner: &Miner) {
     let mut adj = 1;
     for _ in 0..align {
         if level_get_tile_type(tile, air, jump) == TileType::Harm {
-            queue_pending(Pending::Enter(Screen::Die(DiePhase::Init)));
+            game.dispatch
+                .queue_pending(Pending::Enter(Screen::Die(DiePhase::Init)));
             return;
         }
         tile += adj;

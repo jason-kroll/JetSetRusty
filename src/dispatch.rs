@@ -1,8 +1,8 @@
 // Typed screen state machine — the replacement for the C-era fn-pointer
-// dispatcher (the EVENT globals). The whole dispatch state is one Copy struct
-// in a single thread-local Cell: main-thread only (the SDL audio callback
-// never touches it), reads copy out and writes copy in, so no RefCell is
-// needed.
+// dispatcher (the EVENT globals). The whole dispatch state is one Copy
+// `Dispatch` owned by `Game` (game.dispatch): main-thread only (the SDL
+// audio callback never touches it), and `Screen` is Copy, so each `run_*`
+// reads a fresh copy of the screen and writes go through the two methods.
 //
 // Timing contract (pinned by the tests below and by the golden replays):
 // `pending` is consumed once, at the top of a frame (game_frame's step 1);
@@ -12,7 +12,6 @@
 
 use crate::common::Key;
 use crate::game::Game;
-use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LoaderPhase {
@@ -88,58 +87,47 @@ pub(crate) struct Dispatch {
     pub(crate) pending: Option<Pending>,
 }
 
-thread_local! {
-    static DISPATCH: Cell<Dispatch> = const {
-        Cell::new(Dispatch {
+impl Dispatch {
+    /// The initial dispatch state: the loader screen with its enter queued
+    /// (that pending is what boots the game).
+    pub(crate) fn new() -> Self {
+        Self {
             screen: Screen::Loader(LoaderPhase::Enter),
             pending: Some(Pending::Enter(Screen::Loader(LoaderPhase::Enter))),
-        })
-    };
-}
+        }
+    }
 
-pub(crate) fn dispatch() -> Dispatch {
-    DISPATCH.with(Cell::get)
-}
+    /// Queue a one-shot command for the start of the next frame (the C-era
+    /// ACTION slot).
+    pub(crate) fn queue_pending(&mut self, p: Pending) {
+        self.pending = Some(p);
+    }
 
-pub(crate) fn with_dispatch<R>(f: impl FnOnce(&mut Dispatch) -> R) -> R {
-    DISPATCH.with(|c| {
-        let mut d = c.get();
-        let r = f(&mut d);
-        c.set(d);
-        r
-    })
-}
-
-/// Queue a one-shot command for the start of the next frame (the C-era
-/// ACTION slot).
-pub(crate) fn queue_pending(p: Pending) {
-    with_dispatch(|d| d.pending = Some(p));
-}
-
-/// Install a screen/phase now — visible to the next handler read, which may
-/// be later in the same frame (the C-era TICKER/DRAWER/RESPONDER writes).
-pub(crate) fn set_screen(s: Screen) {
-    with_dispatch(|d| d.screen = s);
+    /// Install a screen/phase now; visible to the next handler read, which may
+    /// be later in the same frame (the C-era TICKER/DRAWER/RESPONDER writes).
+    pub(crate) fn set_screen(&mut self, s: Screen) {
+        self.screen = s;
+    }
 }
 
 /// Consume and run the queued pending command, if any (game_frame step 1).
 pub(crate) fn run_pending(game: &mut Game) {
-    let p = with_dispatch(|d| d.pending.take());
+    let p = game.dispatch.pending.take();
     let Some(p) = p else { return };
     match p {
         Pending::Enter(s) => {
-            set_screen(s);
+            game.dispatch.set_screen(s);
             if let Screen::Codes = s {
                 crate::codes::codes_enter(game);
             }
         }
-        Pending::StartGame => crate::title::game_start(),
+        Pending::StartGame => crate::title::game_start(game),
         Pending::ReinitRoom => {
             let mut miner = crate::game::GAME_STATE
                 .miner
                 .lock()
                 .expect("GAME_STATE.miner lock poisoned");
-            crate::game::game_init_room(&mut miner);
+            crate::game::game_init_room(game, &mut miner);
         }
     }
 }
@@ -147,11 +135,12 @@ pub(crate) fn run_pending(game: &mut Game) {
 /// Run the current screen's responder (game_frame step 2, once per input
 /// key). The key is passed in, not stored: no ticker or drawer reads it.
 pub(crate) fn run_responder(game: &mut Game, key: Key) {
-    match dispatch().screen {
-        Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_responder(),
+    let screen = game.dispatch.screen;
+    match screen {
+        Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_responder(game),
         Screen::Codes => crate::codes::do_codes_responder(game, key),
-        Screen::Title(_) => crate::title::do_title_responder(key),
-        Screen::Game(_) => crate::game::do_game_responder(key),
+        Screen::Title(_) => crate::title::do_title_responder(game, key),
+        Screen::Game(_) => crate::game::do_game_responder(game, key),
         Screen::Loader(LoaderPhase::Enter | LoaderPhase::Bar)
         | Screen::Die(_)
         | Screen::GameOver(_) => {}
@@ -159,41 +148,43 @@ pub(crate) fn run_responder(game: &mut Game, key: Key) {
 }
 
 /// Run the current screen's ticker (game_frame step 4).
-pub(crate) fn run_ticker() {
-    match dispatch().screen {
-        Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_ticker(),
+pub(crate) fn run_ticker(game: &mut Game) {
+    let screen = game.dispatch.screen;
+    match screen {
+        Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_ticker(game),
         Screen::Codes => crate::codes::do_codes_ticker(),
-        Screen::Title(TitlePhase::Init) => crate::title::do_title_init(),
-        Screen::Title(TitlePhase::Scroll) => crate::title::do_title_ticker(),
+        Screen::Title(TitlePhase::Init) => crate::title::do_title_init(game),
+        Screen::Title(TitlePhase::Scroll) => crate::title::do_title_ticker(game),
         Screen::Game(GamePhase::Init) => {
             let mut miner = crate::game::GAME_STATE
                 .miner
                 .lock()
                 .expect("GAME_STATE.miner lock poisoned");
-            crate::game::game_init_room(&mut miner);
+            crate::game::game_init_room(game, &mut miner);
         }
-        Screen::Game(GamePhase::Play) => crate::game::do_game_ticker(),
+        Screen::Game(GamePhase::Play) => crate::game::do_game_ticker(game),
         Screen::Game(GamePhase::Pause) => crate::game::do_pause_ticker(),
-        Screen::Die(DiePhase::Init) => crate::die::die_init(),
-        Screen::Die(DiePhase::Anim) => crate::die::die_ticker(),
-        Screen::GameOver(GameOverPhase::Init) => crate::gameover::gameover_init(),
-        Screen::GameOver(GameOverPhase::Run) => crate::gameover::gameover_ticker(),
+        Screen::Die(DiePhase::Init) => crate::die::die_init(game),
+        Screen::Die(DiePhase::Anim) => crate::die::die_ticker(game),
+        Screen::GameOver(GameOverPhase::Init) => crate::gameover::gameover_init(game),
+        Screen::GameOver(GameOverPhase::Run) => crate::gameover::gameover_ticker(game),
         Screen::Loader(LoaderPhase::Enter | LoaderPhase::Bar)
         | Screen::Game(GamePhase::PauseCheat | GamePhase::PausedDrawOnce) => {}
     }
 }
 
 /// Run the current screen's drawer (game_frame step 5).
-pub(crate) fn run_drawer() {
-    match dispatch().screen {
-        Screen::Loader(LoaderPhase::Enter) => crate::loader::do_loader_drawer1(),
-        Screen::Loader(LoaderPhase::Bar) => crate::loader::do_loader_drawer2(),
+pub(crate) fn run_drawer(game: &mut Game) {
+    let screen = game.dispatch.screen;
+    match screen {
+        Screen::Loader(LoaderPhase::Enter) => crate::loader::do_loader_drawer1(game),
+        Screen::Loader(LoaderPhase::Bar) => crate::loader::do_loader_drawer2(game),
         Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_drawer3(),
         Screen::Codes => crate::codes::do_codes_drawer(),
         Screen::Title(_) => crate::title::do_title_drawer(),
-        Screen::Game(GamePhase::Init | GamePhase::Play) => crate::game::do_game_drawer(),
+        Screen::Game(GamePhase::Init | GamePhase::Play) => crate::game::do_game_drawer(game),
         Screen::Game(GamePhase::Pause) => crate::game::do_pause_drawer(),
-        Screen::Game(GamePhase::PausedDrawOnce) => crate::game::do_draw_once(),
+        Screen::Game(GamePhase::PausedDrawOnce) => crate::game::do_draw_once(game),
         Screen::Die(_) => crate::die::die_drawer(),
         Screen::GameOver(_) => crate::gameover::gameover_drawer(),
         Screen::Game(GamePhase::PauseCheat) => {}
@@ -204,49 +195,48 @@ pub(crate) fn run_drawer() {
 mod tests {
     use super::*;
 
-    // Each test runs on its own thread, so the thread-local DISPATCH starts
-    // at its initial value in every test.
+    // Each test builds its own Game, so every test starts from the same
+    // initial dispatch state (the queued loader enter).
 
     #[test]
     fn initial_state_queues_the_loader_enter() {
+        let game = Game::new(0);
         assert_eq!(
-            dispatch().pending,
+            game.dispatch.pending,
             Some(Pending::Enter(Screen::Loader(LoaderPhase::Enter)))
         );
-        assert_eq!(dispatch().screen, Screen::Loader(LoaderPhase::Enter));
+        assert_eq!(game.dispatch.screen, Screen::Loader(LoaderPhase::Enter));
     }
 
     #[test]
     fn pending_is_consumed_once_at_run_pending() {
         let mut game = Game::new(0);
-        with_dispatch(|d| {
-            d.screen = Screen::Codes;
-            d.pending = None;
-        });
-        queue_pending(Pending::Enter(Screen::Die(DiePhase::Init)));
+        game.dispatch.screen = Screen::Codes;
+        game.dispatch.pending = None;
+        game.dispatch
+            .queue_pending(Pending::Enter(Screen::Die(DiePhase::Init)));
         // Queued, but not yet visible as the screen: pending fires at the
         // next frame's step 1, not at queue time.
-        assert_eq!(dispatch().screen, Screen::Codes);
+        assert_eq!(game.dispatch.screen, Screen::Codes);
         run_pending(&mut game);
-        assert_eq!(dispatch().screen, Screen::Die(DiePhase::Init));
-        assert_eq!(dispatch().pending, None);
+        assert_eq!(game.dispatch.screen, Screen::Die(DiePhase::Init));
+        assert_eq!(game.dispatch.pending, None);
         // Consumed: a second run_pending does not re-fire the enter.
         run_pending(&mut game);
-        assert_eq!(dispatch().screen, Screen::Die(DiePhase::Init));
-        assert_eq!(dispatch().pending, None);
+        assert_eq!(game.dispatch.screen, Screen::Die(DiePhase::Init));
+        assert_eq!(game.dispatch.pending, None);
     }
 
     #[test]
     fn set_screen_is_visible_to_the_next_handler_read_in_the_same_frame() {
-        with_dispatch(|d| {
-            d.screen = Screen::Game(GamePhase::Play);
-            d.pending = None;
-        });
+        let mut game = Game::new(0);
+        game.dispatch.screen = Screen::Game(GamePhase::Play);
+        game.dispatch.pending = None;
         // A responder-phase write (game_pause does this) must be seen by the
-        // same frame's ticker/drawer reads: dispatch() is a fresh copy at
-        // every read point.
-        set_screen(Screen::Game(GamePhase::Pause));
-        assert_eq!(dispatch().screen, Screen::Game(GamePhase::Pause));
+        // same frame's ticker/drawer reads: each run_* reads a fresh copy of
+        // the screen at its entry.
+        game.dispatch.set_screen(Screen::Game(GamePhase::Pause));
+        assert_eq!(game.dispatch.screen, Screen::Game(GamePhase::Pause));
     }
 
     #[test]
@@ -259,14 +249,13 @@ mod tests {
         crate::game::GAME_STATE
             .frame
             .store(false, std::sync::atomic::Ordering::Relaxed);
-        with_dispatch(|d| {
-            d.screen = Screen::Game(GamePhase::PausedDrawOnce);
-            d.pending = None;
-        });
-        run_drawer();
-        assert_eq!(dispatch().screen, Screen::Game(GamePhase::PauseCheat));
+        let mut game = Game::new(0);
+        game.dispatch.screen = Screen::Game(GamePhase::PausedDrawOnce);
+        game.dispatch.pending = None;
+        run_drawer(&mut game);
+        assert_eq!(game.dispatch.screen, Screen::Game(GamePhase::PauseCheat));
         // The one-shot is consumed: the next drawer read is a no-op phase.
-        run_drawer();
-        assert_eq!(dispatch().screen, Screen::Game(GamePhase::PauseCheat));
+        run_drawer(&mut game);
+        assert_eq!(game.dispatch.screen, Screen::Game(GamePhase::PauseCheat));
     }
 }

@@ -1,6 +1,7 @@
 use crate::audio::{Sfx, audio_play, audio_sfx};
 use crate::common::WIDTH;
-use crate::dispatch::{GameOverPhase, Pending, Screen, TitlePhase, queue_pending, set_screen};
+use crate::dispatch::{GameOverPhase, Pending, Screen, TitlePhase};
+use crate::game::Game;
 use crate::game_main::system_border;
 use crate::miner::miner_draw_sprite;
 use crate::video::{
@@ -81,7 +82,7 @@ fn scroll_text_inks(text: &mut [u8; 18], base: i32) -> i32 {
     next
 }
 
-pub(crate) fn gameover_ticker() {
+pub(crate) fn gameover_ticker(game: &mut Game) {
     let reinit = GAMEOVER_FX.with(|fx| {
         let mut fx = fx.borrow_mut();
         let ticks = fx.boot_ticks;
@@ -92,11 +93,12 @@ pub(crate) fn gameover_ticker() {
     });
 
     if reinit {
-        queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
+        game.dispatch
+            .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
     }
 }
 
-pub(crate) fn gameover_init() {
+pub(crate) fn gameover_init(game: &mut Game) {
     system_border(0x0);
     video_pixel_fill(0, 128 * WIDTH);
     // Upstream 783d7c1: draw Willy via Miner_DrawSprite with index 2.
@@ -108,5 +110,6 @@ pub(crate) fn gameover_init() {
     // Gameover is hard-panned stereo and ignores the pan argument.
     audio_sfx(Sfx::Gameover, 0);
 
-    set_screen(Screen::GameOver(GameOverPhase::Run));
+    game.dispatch
+        .set_screen(Screen::GameOver(GameOverPhase::Run));
 }

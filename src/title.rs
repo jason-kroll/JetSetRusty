@@ -1,7 +1,7 @@
 use crate::audio::{MusicScore, audio_music, audio_music_playing};
 use crate::common::{HEIGHT, Key, WIDTH};
-use crate::dispatch::{GamePhase, Pending, Screen, TitlePhase, queue_pending, set_screen};
-use crate::game::{GAME_STATE, GameMode, game_draw_status, game_game_reset};
+use crate::dispatch::{GamePhase, Pending, Screen, TitlePhase};
+use crate::game::{GAME_STATE, Game, GameMode, game_draw_status, game_game_reset};
 use crate::game_main::{do_quit, system_border, system_is_joy_fire};
 use crate::levels::{level_item_count, level_restore_items};
 use crate::miner::miner_init;
@@ -52,7 +52,7 @@ static COLOUR_CYCLE_ADJ: [u8; 6] = [1, 2, 3, 4, 5, 1];
 const PAPER_ARG_SLOT: usize = 1;
 const INK_ARG_SLOT: usize = 3;
 
-pub(crate) fn game_start() {
+pub(crate) fn game_start(game: &mut Game) {
     video_pixel_fill(128 * WIDTH, 64 * WIDTH);
 
     game_game_reset();
@@ -81,10 +81,10 @@ pub(crate) fn game_start() {
     GAME_STATE.paused.store(false, Ordering::Relaxed);
     GAME_STATE.pause_anim.store(0, Ordering::Relaxed);
 
-    set_screen(Screen::Game(GamePhase::Init));
+    game.dispatch.set_screen(Screen::Game(GamePhase::Init));
 }
 
-pub(crate) fn do_title_ticker() {
+pub(crate) fn do_title_ticker(game: &mut Game) {
     if audio_music_playing() {
         TITLE_FX.with(|fx| {
             let mut fx = fx.borrow_mut();
@@ -115,7 +115,8 @@ pub(crate) fn do_title_ticker() {
         }
     });
     if reinit {
-        queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
+        game.dispatch
+            .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
     }
 }
 
@@ -146,17 +147,17 @@ pub(crate) fn do_title_drawer() {
     );
 }
 
-pub(crate) fn do_title_responder(key: Key) {
+pub(crate) fn do_title_responder(game: &mut Game, key: Key) {
     // Upstream 69070b9: joystick fire starts the game like Enter.
     if key == Key::Enter || system_is_joy_fire() {
-        queue_pending(Pending::StartGame);
+        game.dispatch.queue_pending(Pending::StartGame);
     } else if key == Key::Escape {
         do_quit();
     }
 }
 
 // b"" byte-string literals carry the interior nul bytes these control strings need
-pub(crate) fn do_title_init() {
+pub(crate) fn do_title_init(game: &mut Game) {
     system_border(0x0);
     video_pixel_fill(0, WIDTH * HEIGHT);
 
@@ -226,5 +227,5 @@ pub(crate) fn do_title_init() {
 
     audio_music(MusicScore::Title, true);
 
-    set_screen(Screen::Title(TitlePhase::Scroll));
+    game.dispatch.set_screen(Screen::Title(TitlePhase::Scroll));
 }

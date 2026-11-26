@@ -1,9 +1,7 @@
 use crate::audio::{Sfx, audio_reduce_music_speed, audio_sfx};
 use crate::common::WIDTH;
-use crate::dispatch::{
-    DiePhase, GameOverPhase, GamePhase, Pending, Screen, queue_pending, set_screen,
-};
-use crate::game::{GAME_STATE, LIVES};
+use crate::dispatch::{DiePhase, GameOverPhase, GamePhase, Pending, Screen};
+use crate::game::{GAME_STATE, Game, LIVES};
 use crate::game_main::system_border;
 use crate::video::{video_draw_sprite, video_pixel_ink_fill, video_pixel_paper_fill};
 use std::cell::Cell;
@@ -24,7 +22,7 @@ pub(crate) fn die_drawer() {
     );
 }
 
-pub(crate) fn die_ticker() {
+pub(crate) fn die_ticker(game: &mut Game) {
     // Upstream 7c1aed3: check before decrementing so dieLevel never falls
     // below zero (the old post-decrement left it at -1 on the final frame).
     let level = DIE_LEVEL.with(Cell::get);
@@ -34,7 +32,8 @@ pub(crate) fn die_ticker() {
     }
 
     if GAME_STATE.lives.load(Ordering::Relaxed) < 0 {
-        queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));
+        game.dispatch
+            .queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));
         return;
     }
 
@@ -52,10 +51,11 @@ pub(crate) fn die_ticker() {
             .expect("GAME_STATE.miner lock poisoned"),
     );
     audio_reduce_music_speed();
-    queue_pending(Pending::Enter(Screen::Game(GamePhase::Init)));
+    game.dispatch
+        .queue_pending(Pending::Enter(Screen::Game(GamePhase::Init)));
 }
 
-pub(crate) fn die_init() {
+pub(crate) fn die_init(game: &mut Game) {
     GAME_STATE.lives.fetch_sub(1, Ordering::Relaxed);
     DIE_LEVEL.with(|c| c.set(15));
     system_border(0x0);
@@ -66,5 +66,5 @@ pub(crate) fn die_init() {
         .expect("GAME_STATE.miner lock poisoned")
         .x;
     audio_sfx(Sfx::Die, pan);
-    set_screen(Screen::Die(DiePhase::Anim));
+    game.dispatch.set_screen(Screen::Die(DiePhase::Anim));
 }
