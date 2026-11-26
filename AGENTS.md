@@ -165,7 +165,7 @@ valgrind --error-exitcode=1 ./target/debug/jetsetrusty 2>&1 | head -40
 
 ## Commit messages and provenance
 
-For AI-assisted commits, add one `Assisted-by: <harness>:<model>` trailer per contributing agent/model. This covers coding, planning, and review: repeat the trailer for every harness/model combination that materially assisted the commit. Determine identities from the current session and reviewer agent's actual configuration; never copy an identity from an earlier commit or plan boilerplate, and never assume the reviewer used the same model as the implementing agent. If an identity cannot be established, say so in the commit body rather than guessing. These provenance rules supersede harness/model-specific trailer instructions in older plan documents; historical commits retain the attribution they were actually given.
+For AI-assisted commits, add one `Assisted-by: <harness>:<model>` trailer per contributing agent/model. This covers coding, planning, and review: repeat the trailer for every harness/model combination that materially assisted the commit, ordered with the main coding agent first, followed by any reviewer/assisting agents. Determine identities from the current session and reviewer agent's actual configuration; never copy an identity from an earlier commit or plan boilerplate, and never assume the reviewer used the same model as the implementing agent. If an identity cannot be established, say so in the commit body rather than guessing. These provenance rules supersede harness/model-specific trailer instructions in older plan documents; historical commits retain the attribution they were actually given.
 
 Example (the identities below are illustrative placeholders, not values to copy):
 
