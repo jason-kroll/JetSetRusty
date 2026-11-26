@@ -511,9 +511,23 @@ pub(crate) fn audio_sfx(sfx: Sfx, pan: i32) {
     s.sfx[target_slot].clock = s.sfx_clock;
 }
 
-pub(crate) fn audio_output(output: &mut [i16; 2]) {
-    let mut s = AUDIO_STATE.lock().expect("AUDIO_STATE lock poisoned");
+/// Fill an interleaved stereo output buffer, taking the mixer lock once for
+/// the whole buffer rather than once per stereo frame. A trailing odd sample
+/// cannot form a stereo frame, so it is silenced just as it was when the SDL
+/// callback allocated a fresh zeroed buffer for every request.
+pub(crate) fn audio_output(output: &mut [i16]) {
+    let (frames, tail) = output.as_chunks_mut::<2>();
+    tail.fill(0);
 
+    let mut s = AUDIO_STATE.lock().expect("AUDIO_STATE lock poisoned");
+    for frame in frames {
+        audio_output_frame(&mut s, frame);
+    }
+}
+
+/// Mix one stereo frame. The caller holds the AUDIO_STATE lock for the whole
+/// output buffer, including all sequencer and SFX updates performed here.
+fn audio_output_frame(s: &mut AudioState, output: &mut [i16; 2]) {
     if s.samples_music == 0 {
         s.samples_music = timer_update(&mut s.timer_music);
 
@@ -540,7 +554,7 @@ pub(crate) fn audio_output(output: &mut [i16; 2]) {
                                 MUSIC_SCORE[s.cur_music_table.score_row()][s.cur_music_idx],
                             );
                             AUDIO_MUSIC_PLAYING.store(playing != 0, Ordering::Relaxed);
-                            music_reset(&mut s);
+                            music_reset(s);
                             // MUS_PLAY → time=0 → continue loop from top of reset score
                             // MUS_STOP → time=1 → break
                             if playing == i32::from(MUS_STOP) {
@@ -550,7 +564,7 @@ pub(crate) fn audio_output(output: &mut [i16; 2]) {
                         }
                         // EV_NOTE_OFF, and unknown nibbles: C's switch has no
                         // default case, but the port has always silenced here too
-                        Some(EventKind::NoteOff) | None => music_note_off(&mut s, ch),
+                        Some(EventKind::NoteOff) | None => music_note_off(s, ch),
                     }
 
                     let time =
@@ -574,7 +588,7 @@ pub(crate) fn audio_output(output: &mut [i16; 2]) {
                 s.cur_sfx = i;
                 let handler = s.sfx[i].handler;
                 if let Some(h) = handler {
-                    h.run(&mut s);
+                    h.run(s);
                 }
             }
         }

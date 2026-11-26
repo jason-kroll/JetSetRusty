@@ -307,21 +307,30 @@ pub(crate) fn system_border(index: u8) {
 // ---- Private SDL helpers ----------------------------------------------------
 
 // SDL calls this on its audio thread whenever the output stream needs more
-// data; we fill a buffer one stereo frame at a time and hand it to the stream.
-// The sdl3 crate generates the required `unsafe extern "C"` trampoline
-// internally, so this callback itself is safe.
-struct SdlAudioCallback;
+// data. The sample buffer belongs to the callback and is reused; audio_output
+// fills it under one mixer lock before we hand it to the stream. The sdl3
+// crate generates the required `unsafe extern "C"` trampoline internally, so
+// this callback itself is safe.
+struct SdlAudioCallback {
+    buffer: Vec<i16>,
+}
+
+impl SdlAudioCallback {
+    const fn new() -> Self {
+        Self { buffer: Vec::new() }
+    }
+}
 
 impl AudioCallback<i16> for SdlAudioCallback {
     fn callback(&mut self, stream: &mut AudioStream, requested: i32) {
         // `requested` is the number of interleaved i16 samples SDL wants
         // (SDL3's additional_amount is in bytes; the crate divides by the
-        // sample size).
-        let mut buf = vec![0i16; usize::try_from(requested.max(0)).expect("clamped >= 0")];
-        for frame in buf.as_chunks_mut::<2>().0 {
-            audio_output(frame);
-        }
-        let _ = stream.put_data_i16(&buf);
+        // sample size). resize allocates only when SDL asks for a larger
+        // buffer than any previous request.
+        let samples = usize::try_from(requested.max(0)).expect("clamped >= 0");
+        self.buffer.resize(samples, 0);
+        audio_output(&mut self.buffer);
+        let _ = stream.put_data_i16(&self.buffer);
     }
 }
 
@@ -652,7 +661,7 @@ pub(crate) fn run() -> ExitCode {
     let audio = sdl.audio().expect("SDL audio subsystem");
     let spec = AudioSpec::new(Some(SAMPLERATE), Some(2), Some(AudioFormat::s16_sys()));
     let audio_stream = audio
-        .open_playback_stream::<SdlAudioCallback, i16>(&spec, SdlAudioCallback)
+        .open_playback_stream::<SdlAudioCallback, i16>(&spec, SdlAudioCallback::new())
         .expect("open audio stream");
     audio_stream.resume().expect("resume audio stream");
 

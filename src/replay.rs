@@ -281,12 +281,12 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
         // Exactly SAMPLERATE samples per TICKRATE frames (367 or 368 each).
         let f = u64::from(frame);
         let samples = (f + 1) * rate / tick - f * rate / tick;
+        let samples = usize::try_from(samples).expect("samples per frame fit usize");
+        let mut audio = vec![0i16; samples * 2];
+        audio_output(&mut audio);
         let mut audio_hash = FNV_OFFSET;
-        let mut stereo = [0i16; 2];
-        for _ in 0..samples {
-            audio_output(&mut stereo);
-            fnv1a(&mut audio_hash, &stereo[0].to_le_bytes());
-            fnv1a(&mut audio_hash, &stereo[1].to_le_bytes());
+        for sample in audio {
+            fnv1a(&mut audio_hash, &sample.to_le_bytes());
         }
 
         let mut video_hash = FNV_OFFSET;
