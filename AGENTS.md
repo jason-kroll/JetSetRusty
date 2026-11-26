@@ -20,7 +20,7 @@ Dev flags (parsed in `game_main.rs::parse_flags`): `--windowed` opens a resizabl
 
 **Required tools:** `build-essential cmake` — no system SDL package is needed.
 
-SDL3 comes from the `sdl3` crate's `build-from-source-static` feature: `sdl3-sys` compiles SDL 3.x from source and links it statically, so a fresh clone builds on any Linux (including distros without `libsdl3-dev`, e.g. Ubuntu/Pop!_OS 24.04) and the binary has no runtime SDL dependency. The cost is a slower first build. `build.rs` no longer probes pkg-config; it only sets `env!("BUILD")` to a datestamped version string used in the loader screen. **No C is compiled by this crate** — the game is 100% Rust (all sound comes from the `audio.rs` synth; SDL2_mixer was never used).
+SDL3 comes from the `sdl3` crate's `build-from-source-static` feature: `sdl3-sys` compiles SDL 3.x from source and links it statically, so a fresh clone builds on any Linux (including distros without `libsdl3-dev`, e.g. Ubuntu/Pop!_OS 24.04) and the binary has no runtime SDL dependency. The cost is a slower first build. Which SDL gets compiled is pinned by the committed `Cargo.lock` (`sdl3-src`, currently 3.4.20), not by the `"0.22"` requirement in `Cargo.toml`; CI runs every cargo step with `--locked` and logs that pin, so a lockfile change fails the run instead of silently building a different SDL. `build.rs` no longer probes pkg-config; it only sets `env!("BUILD")` to a datestamped version string used in the loader screen. **No C is compiled by this crate** — the game is 100% Rust (all sound comes from the `audio.rs` synth; SDL2_mixer was never used).
 
 ## Architecture
 
@@ -133,7 +133,7 @@ Deliberate deviations *beyond* upstream (not ports of any commit): the `--window
 
 ### Lints
 
-`CONVENTIONS.md` asks for code to pass `cargo clippy --all-targets -- -D warnings`; the crate has been clean under that since `f807297`. There are no `static mut`s left, but if one ever reappears, beware `cargo clippy --fix`: its `deref_addrof` suggestion rewrites the `&mut *(&raw mut STATIC)` workaround into `&mut STATIC`, which the deny-by-default `static_mut_refs` lint rejects and breaks the build (`4e36bf1`).
+`CONVENTIONS.md` asks for code to pass `cargo clippy --all-targets --locked -- -D warnings`, which is exactly what CI runs (`--locked` keeps the committed `Cargo.lock` pin honoured locally too, so a bare clippy cannot quietly update it); the crate has been clean under that since `f807297`. There are no `static mut`s left, but if one ever reappears, beware `cargo clippy --fix`: its `deref_addrof` suggestion rewrites the `&mut *(&raw mut STATIC)` workaround into `&mut STATIC`, which the deny-by-default `static_mut_refs` lint rejects and breaks the build (`4e36bf1`).
 
 The crate is a bin crate (tests drive it via `CARGO_BIN_EXE_jetsetrusty`), so no item is reachable outside it: everything in `src/` is `pub(crate)`, enforced by `[lints.rust] unreachable_pub = "deny"` in `Cargo.toml` (`f219d8a`). The lint covers items but not `pub` fields, so a visibility sweep must also grep for leftover `pub ` — see `plans/PUB-VISIBILITY-SWEEP.md`.
 
@@ -161,7 +161,11 @@ valgrind --error-exitcode=1 ./target/debug/jetsetrusty 2>&1 | head -40
 
 ## Room reference
 
-`ROOMS.md` is the authoritative numbered list of all 60 rooms with their teleport-code key bindings (used by the "writetyper" cheat). Refer to it when working on level transitions, cheat code handling, or anything that names a specific room.
+`ROOMS.md` is the authoritative numbered list of all 60 rooms with their teleport-code key bindings (used by the "writetyper" cheat). Its `No.` column is the 0-based level index used by `levels.rs`, `GAME_STATE.level`, the replay `set level N` directive and the `sweep-NN` scenarios; it was verified to match `levels.rs` exactly, and the file explains the two inherited quirks (the unnumbered `[` row, room 22's two-column title). Refer to it when working on level transitions, cheat code handling, or anything that names a specific room.
+
+## Plans and history
+
+`plans/README.md` is the index. Every plan there is delivered history except `OWNED-GAME-STATE.md`, whose Phases 2-6 are an open checkpoint decision rather than queued work. Each plan file carries a status banner under its title and a `## Status` section with its commit list, so a COMPLETE plan must not be re-executed; new work gets a new plan document. `plans/TARGET-ARCHITECTURE.md` defines what "idiomatic Rust" means for this codebase and is the yardstick for judging whether a proposed refactor is worth making.
 
 ## Commit messages and provenance
 

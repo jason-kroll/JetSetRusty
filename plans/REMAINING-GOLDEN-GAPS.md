@@ -1,5 +1,7 @@
 # PLAN: close the remaining golden-replay gaps
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Goal: add golden replay scenarios for the gameplay paths that no scenario
 covers yet. **Scenarios and tests only — do not change game code.** If you find
 a bug while doing this, stop and report it; do not fix it in this plan.

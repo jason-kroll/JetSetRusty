@@ -1,5 +1,7 @@
 # PLAN2: unit-test the `game_change_level(Above)` guard
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: pin the one gameplay path the golden scenarios can't reach (it needs
 sub-tile x precision mid-climb) with a unit test. **No game-code changes** —
 one new test module in `src/game.rs`, one commit. Do not push.

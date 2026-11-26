@@ -16,8 +16,35 @@ possibly three if you're using shift), and you will transport.
 you don't have to keep running to the first landing every time you want to test
 something.
 
-See the canonical [src/levels.rs](/src/levels.rs) to confirm indexing if you
-like (notice that we're a bit off-by-one in the beginning).
+## Numbering (verified against the code)
+
+The `No.` column is the **0-based level index used everywhere in this
+codebase**: the `// Level N:` comments and room `title`s in
+[src/levels.rs](/src/levels.rs), `GAME_STATE.level`, the replay `set level N`
+directive, and the `sweep-NN` scenarios. All 60 numbered rows below were
+checked against `src/levels.rs` and match its room order and titles exactly.
+
+The upstream skoolkit table this was copied from numbers rooms differently;
+that is what the old "a bit off-by-one in the beginning" caveat here referred
+to. It does **not** apply to this table, so the caveat is gone.
+
+Two things to know when reading it:
+
+* The unnumbered `[` row between 46 and 47 is inherited from that source and
+  is **not a room**: `levels.rs` goes straight from 46 (Tree Root) to 47
+  (Nomen Luni). Skip it when counting.
+* Room 22's in-game title is drawn as two columns ("To the Kitchens" / "Main
+  Stairway"); the table's "To the Kitchens / Main Stairway" is the same room.
+
+Worked examples, as the tests actually use them:
+
+| Index | Room | Constant | Used by |
+|:---:|:---|:---|:---|
+| 18 | On the Roof | `ONTHEROOF` | `tests/scenarios/rope.txt` (`set level 18`) |
+| 28 | First Landing | `FIRSTLANDING` | `cheat.txt`, `death.txt`, `harm.txt`, `pause-level.txt`; the only room where `writetyper` activates |
+| 33 | The Bathroom | `THEBATHROOM` | the game's start room (`src/title.rs` stores it on a new game), so `conveyors.txt` needs no `set level`; `cheat.txt` uses it as the wrong-room case |
+
+The constants live in `src/game.rs`.
 
 | No. | Name                             | Teleport |
 |:---:|:---------------------------------|:--------:|

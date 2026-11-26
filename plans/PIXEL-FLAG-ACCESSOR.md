@@ -1,5 +1,7 @@
 # PLAN: un-duplicate `B_WILLY` behind a typed pixel accessor
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: `src/rope.rs:188` re-declares `const B_WILLY: i32 = 4;` — a
 type-divergent duplicate of `src/video.rs:12`'s `const B_WILLY: u8 = 4;` —
 forced by `video_get_pixel(&Pixel) -> i32` (video.rs:280-282) leaking the

@@ -1,5 +1,7 @@
 # PLAN: storage and docs hygiene
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: two zero-behavior-change hygiene passes over the current tree
 (`294295b`), both slices of reviewer issue #3 plus the stale-prose
 class the last survey found:

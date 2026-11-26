@@ -1,5 +1,7 @@
 # PLAN: consolidate thread-local statics into owned per-module structs
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: remove the "one `thread_local!` static per field" pattern left over
 from the C-global era. Today there are 30 mutable thread-local statics in
 17 `thread_local!` blocks across 11 files (measured at `e1628d0`). End

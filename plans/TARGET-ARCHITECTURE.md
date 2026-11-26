@@ -1,5 +1,7 @@
 # TARGET: what "idiomatic Rust" means for this codebase
 
+> **Living destination doc, not a plan.** Nothing here is queued work; it defines what "idiomatic" means so a refactor can be measured. *Status* at the bottom records what has been reached.
+
 This is not a plan. It's the destination that the plans in `plans/` are
 steps toward. It defines "idiomatic" concretely enough to measure, so a
 refactor can be judged by whether it moves the code closer, not by

@@ -1,5 +1,7 @@
 # ROBOTS-UNIT-TESTS: extract pure cores from the guardians and unit-test them
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: make `src/robots.rs` (the largest untested module, 1,363 lines, zero
 unit tests) unit-testable by extracting the three impure spots into pure
 functions (no `GAME_STATE`, no thread-locals, no audio/video side effects),

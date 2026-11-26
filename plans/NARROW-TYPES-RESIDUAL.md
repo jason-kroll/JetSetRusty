@@ -1,5 +1,7 @@
 # PLAN: narrow-types residual — cast-lint ratchet + PixelFlags newtype
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Follow-up to `plans/NARROW-TYPES-AT-BOUNDARIES.md` (kept as history; do NOT
 execute it — see premise check). That plan's phases 1–4 were delivered by
 later work: `buf_index` (checked `i32 -> usize`) exists at `video.rs:271`,

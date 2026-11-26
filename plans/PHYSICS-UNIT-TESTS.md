@@ -1,5 +1,7 @@
 # PHYSICS-UNIT-TESTS: extract pure cores from the miner physics and unit-test them
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: make the collision/jump/landing/fall logic unit-testable by extracting
 pure functions (no `GAME_STATE`, no thread-locals, no input) from
 `src/miner.rs` and `src/levels.rs`, leaving thin impure wrappers that read

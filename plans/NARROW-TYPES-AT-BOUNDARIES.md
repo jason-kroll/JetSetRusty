@@ -1,5 +1,7 @@
 # PLAN: narrow types at the storage/IO boundaries (remove lossy `as` casts)
 
+> **COMPLETE** - history only, do not re-execute (superseded by `NARROW-TYPES-RESIDUAL.md`, which records what later work already delivered). Commit list in *Status* at the bottom.
+
 Goal: keep game logic in `i32` (transient negative positions are real — e.g.
 `ny < 0` in `jump_step`, `tile & 512` probes in `miner.rs`), but make the
 storage/IO layer speak its own native types (`usize` buffer indices, `u8`

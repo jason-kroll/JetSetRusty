@@ -1,5 +1,7 @@
 # PLAN: type the C-shaped text grammar and state slots
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 You are an agent with no conversational context. Everything you need is in
 this file plus the repo. Read `AGENTS.md` and `CONVENTIONS.md` at the repo
 root first; they are binding. This plan came out of an audit of `src/` for

@@ -1,5 +1,7 @@
 # PLAN: type Willy's movement state (Facing / moving / Conveyor)
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: eliminate the last raw-int flags in gameplay logic - the deferred
 item from plans/ENUMS-AS-INTEGERS.md ("miner.dir's D_RIGHT/D_LEFT int
 consts and update_dir's dir += 1 / dir += 2 flag accumulation"):

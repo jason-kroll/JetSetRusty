@@ -1,5 +1,7 @@
 # PLAN: name every lock with expect; ratchet unwrap_used
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: eliminate the 41 bare `.lock().unwrap()` sites (measured at
 `7eb0ea4`: video.rs 12, game.rs 12, audio.rs 8, replay.rs 2,
 dispatch.rs 2, die.rs 2, rope.rs 1, miner.rs 1, cheat.rs 1) plus the

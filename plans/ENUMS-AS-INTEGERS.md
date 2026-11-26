@@ -1,5 +1,7 @@
 # ENUMS-AS-INTEGERS: replace the C-era "enums are ints" casts with typed enums
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: convert the ~100 sites that treat a Rust enum as a raw integer (the
 review's issue #1) so that enum values travel the code as enum values.
 **Behaviour-preserving refactor only**: every existing golden must pass

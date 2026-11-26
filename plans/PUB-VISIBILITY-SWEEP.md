@@ -1,5 +1,7 @@
 # PLAN: sweep `pub` to `pub(crate)` and deny `unreachable_pub`
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: the crate is a **binary** — `src/main.rs` declares every module as a
 private `mod`, and `tests/replay.rs` drives the game through
 `CARGO_BIN_EXE_jetsetrusty` subprocesses, so nothing ever imports the crate

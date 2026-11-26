@@ -1,5 +1,7 @@
 # PLAN: small-idioms bundle — flash flag, joystick state, replay exit code
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: three small "C in Rust" leftovers in `src/game_main.rs`/`src/replay.rs`,
 bundled because each is a one-file, behavior-preserving change:
 

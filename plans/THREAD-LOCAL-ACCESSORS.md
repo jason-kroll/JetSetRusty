@@ -1,5 +1,7 @@
 # PLAN: delete the thread-local accessor-pair boilerplate
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: remove the paired free fns hand-written over `thread_local!`
 statics and use the statics directly, matching the pattern the
 hygiene plan already established for CODES_STATE/TEXT_INK (direct

@@ -1,0 +1,44 @@
+# plans/ - index and status
+
+Every document here is either **history** (delivered, kept for the trail)
+or the **one open decision**. Each file carries a status banner under its
+title and a `## Status` section at the bottom with the commit list, so a
+plan opened directly cannot be mistaken for queued work.
+
+`TARGET-ARCHITECTURE.md` is the destination these plans step toward; it
+defines "idiomatic" concretely enough to measure a refactor against.
+Read it first when judging whether a proposed change is worth making.
+
+## Open
+
+| Document | State |
+|---|---|
+| [OWNED-GAME-STATE.md](OWNED-GAME-STATE.md) | Phase 1 delivered (`64511b7`, `e55b480`). **Phases 2-6 are a checkpoint decision, not queued work**: replace `GAME_STATE` with an owned `Game` passed as `&mut`. The plan itself calls this a readability refactor the code does not need; weigh it against the case-study goal in TARGET-ARCHITECTURE. |
+
+No other plan is open. New work (for example deeper per-room golden
+coverage beyond the left-edge sweeps) needs a new plan document, not the
+reopening of a COMPLETE one.
+
+## Delivered (history only - do not re-execute)
+
+| Document | What it did |
+|---|---|
+| [ATOMIC-MIRRORS-AND-LOCK-CHOREOGRAPHY.md](ATOMIC-MIRRORS-AND-LOCK-CHOREOGRAPHY.md) | Removed the `miner_air`/`miner_jump` atomic mirrors and the drop-guard-before-sync choreography; one miner lock per pass, passed down as `&mut Miner`. |
+| [CONSOLIDATE-THREAD-LOCALS.md](CONSOLIDATE-THREAD-LOCALS.md) | Collapsed 30 per-field thread-locals into one struct per module; moved `flash`, `rng` and friends into `GAME_STATE`. |
+| [ENUMS-AS-INTEGERS.md](ENUMS-AS-INTEGERS.md) | Replaced the C-era "enums are ints" casts with typed enums (~100 sites). |
+| [FN-POINTER-DISPATCH.md](FN-POINTER-DISPATCH.md) | Replaced the C `EVENT` fn-pointer slots with `dispatch.rs`'s typed `Screen` state machine. |
+| [LOCK-EXPECT-MESSAGES.md](LOCK-EXPECT-MESSAGES.md) | Named every lock in its `.expect(...)`; ratcheted `unwrap_used = "deny"`. |
+| [MINER-FACING-TYPES.md](MINER-FACING-TYPES.md) | Typed Willy's movement state (`Facing`, moving, `Conveyor`), the deferred item from ENUMS-AS-INTEGERS. |
+| [NARROW-TYPES-AT-BOUNDARIES.md](NARROW-TYPES-AT-BOUNDARIES.md) | Narrowed storage/IO types (`usize` indices, `u8` palette) with checked conversions at each boundary. Superseded by the residual plan below. |
+| [NARROW-TYPES-RESIDUAL.md](NARROW-TYPES-RESIDUAL.md) | Cast-lint ratchet (four clippy cast lints denied) plus the `PixelFlags` newtype; records the deliberate lint-invisible `as` stays. |
+| [PHYSICS-UNIT-TESTS.md](PHYSICS-UNIT-TESTS.md) | Extracted pure cores from the miner physics and pinned them with unit tests. |
+| [PIXEL-FLAG-ACCESSOR.md](PIXEL-FLAG-ACCESSOR.md) | Un-duplicated `B_WILLY` behind `video_pixel_has_willy`. |
+| [PUB-VISIBILITY-SWEEP.md](PUB-VISIBILITY-SWEEP.md) | Swept `pub` to `pub(crate)` and denied `unreachable_pub`. |
+| [REMAINING-GOLDEN-GAPS.md](REMAINING-GOLDEN-GAPS.md) | Added the `harm`, `transitions` and `fuzz` golden scenarios. |
+| [REMAINING-UNIT-TEST.md](REMAINING-UNIT-TEST.md) | Unit-pinned the `game_change_level(Above)` guard the goldens cannot reach. |
+| [ROBOTS-UNIT-TESTS.md](ROBOTS-UNIT-TESTS.md) | Extracted pure cores from the guardians and unit-tested movement/init. |
+| [ROOM-SWEEP-GOLDENS.md](ROOM-SWEEP-GOLDENS.md) | One seeded fuzz golden per room (`sweep-00..59`). |
+| [SMALL-IDIOMS.md](SMALL-IDIOMS.md) | Flash flag to `bool`, joystick state to a struct, replay exit code. |
+| [STORAGE-AND-DOCS-HYGIENE.md](STORAGE-AND-DOCS-HYGIENE.md) | Storage/doc hygiene pass over the tree at `294295b`. |
+| [THREAD-LOCAL-ACCESSORS.md](THREAD-LOCAL-ACCESSORS.md) | Deleted the paired thread-local accessor boilerplate in favour of direct `.with(...)`. |
+| [TYPED-TEXT-AND-STATE.md](TYPED-TEXT-AND-STATE.md) | Typed the C-shaped text grammar (`TextToken`) and state slots. |

@@ -1,5 +1,7 @@
 # PLAN: remove the atomic mirrors and the drop-lock choreography
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: eliminate the two reentrancy workarounds around `GAME_STATE.miner`:
 
 1. **The atomic mirrors.** `Miner.air`/`Miner.jump` live under

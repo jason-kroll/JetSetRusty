@@ -1,5 +1,7 @@
 # PLAN: replace the GAME_STATE static with an owned `Game`
 
+> **PHASE 1 COMPLETE - checkpoint open.** Phases 2-6 are undecided, not queued: read *Checkpoint after Phase 1* before starting any work here. Commit list in *Status* at the bottom.
+
 Task: replace `static GAME_STATE: LazyLock<GameState>` (game.rs:222), a
 process-global of 17 atomics and 4 mutexes, with a plain
 `struct Game` that `run()` and `replay::run()` own and pass down as

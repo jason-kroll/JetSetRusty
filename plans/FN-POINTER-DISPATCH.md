@@ -1,5 +1,7 @@
 # PLAN: replace the C-era fn-pointer dispatcher with a typed screen state machine
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: eliminate every global fn-pointer slot — the four main dispatcher
 slots (`ACTION`/`RESPONDER`/`TICKER`/`DRAWER` as `thread_local! Cell<Event>`
 with `Event = Option<fn()>` in `common.rs`) plus the same C-ism in miniature:

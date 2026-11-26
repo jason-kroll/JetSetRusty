@@ -1,5 +1,7 @@
 # ROOM-SWEEP-GOLDENS: one seeded fuzz golden per room (levels 0-59)
 
+> **COMPLETE** - history only, do not re-execute. The commit list is in the *Status* section at the bottom.
+
 Task: add a room-sweep of fuzz golden replay scenarios — one per level, so
 every room's tile layout, guardians, ropes and conveyors run through the
 physics/rendering under seeded random input. **Scenarios, tests, goldens and
