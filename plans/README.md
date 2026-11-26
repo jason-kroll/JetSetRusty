@@ -13,7 +13,7 @@ Read it first when judging whether a proposed change is worth making.
 
 | Document | State |
 |---|---|
-| [OWNED-GAME-STATE.md](OWNED-GAME-STATE.md) | Phase 1 delivered (`64511b7`, `e55b480`). **Phases 2-6 are a checkpoint decision, not queued work**: replace `GAME_STATE` with an owned `Game` passed as `&mut`. The plan itself calls this a readability refactor the code does not need; weigh it against the case-study goal in TARGET-ARCHITECTURE. |
+| [OWNED-GAME-STATE.md](OWNED-GAME-STATE.md) | **Part 1 (Phases 1-6) delivered** (`64511b7`, `e55b480`, `31c7977`, `e754746`, `d6ad51b`, `41d4504`, `3072402`, `fcc9a34`, `5b905dd`, `d369e20`): `GAME_STATE` is gone, replaced by the owned `Game` passed down as `&mut Game`. **Part 2 (Phases 7-8) is the remaining work**: fold the per-module thread-locals and the video buffer into `Game`. |
 
 No other plan is open. New work (for example deeper per-room golden
 coverage beyond the left-edge sweeps) needs a new plan document, not the

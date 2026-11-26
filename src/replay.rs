@@ -23,7 +23,7 @@
 //     seed 1             # RNG seed (optional, default 1)
 //     120 enter          # press Enter at frame 120 (held for 1 frame)
 //     200 right 45       # press Right at frame 200, held for 45 frames
-//     400 set mode toilet   # poke GAME_STATE at frame 400 (debug/testing):
+//     400 set mode toilet   # poke the Game at frame 400 (debug/testing):
 //                           #   set item_count N | set level N | set lives N
 //                           #   set mode normal|maria|running|toilet
 //                           #   set miner X Y   (place Willy at pixel x,y, on the floor)
@@ -213,7 +213,7 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
     audio_init();
     let mut timer_flash = Timer::default();
     // rate == 0 here (25/480): timer_update yields only 0/1, the exact bool
-    // that game_frame's flash fetch_xor expects (same invariant as
+    // that game_frame's flash xor expects (same invariant as
     // game_main.rs).
     timer_set(&mut timer_flash, 25, TICKRATE * 8);
 
@@ -228,21 +228,13 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
         }
         for (f, op) in &script.sets {
             if *f == frame {
-                use crate::game::GAME_STATE;
-
                 match op {
                     SetOp::ItemCount(v) => game.item_count = *v,
                     SetOp::Level(v) => {
                         // Mimic entering the room from the left (game_change_level
                         // Right): Willy at the left edge, room re-inits next tick.
-                        {
-                            let mut miner = GAME_STATE
-                                .miner
-                                .lock()
-                                .expect("GAME_STATE.miner lock poisoned");
-                            miner.x = 0;
-                            miner.tile &= !31;
-                        }
+                        game.miner.x = 0;
+                        game.miner.tile &= !31;
                         game.level = *v;
                         // Direct phase write (not Pending): game_init_room must
                         // run at this frame's step 4, like the old TICKER write.
@@ -251,15 +243,11 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
                     SetOp::Mode(m) => game.mode = *m,
                     SetOp::Lives(v) => game.lives = *v,
                     SetOp::Miner(x, y) => {
-                        let mut miner = GAME_STATE
-                            .miner
-                            .lock()
-                            .expect("GAME_STATE.miner lock poisoned");
-                        miner.x = *x;
-                        miner.y = *y;
-                        miner.tile = (y / 8) * 32 + (x / 8);
-                        miner.air = 0;
-                        miner.align = 4;
+                        game.miner.x = *x;
+                        game.miner.y = *y;
+                        game.miner.tile = (y / 8) * 32 + (x / 8);
+                        game.miner.air = 0;
+                        game.miner.align = 4;
                     }
                 }
             }

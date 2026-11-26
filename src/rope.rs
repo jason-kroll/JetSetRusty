@@ -1,7 +1,7 @@
 // Port of rope.c — the rope swing physics and rendering.
 use crate::common::WIDTH;
 use crate::game::{
-    COLDSTORE, Direction, Facing, Game, Miner, ONTHEROOF, QUIRKAFLEEG, SWIMMINGPOOL, THEBEACH,
+    COLDSTORE, Direction, Facing, Game, ONTHEROOF, QUIRKAFLEEG, SWIMMINGPOOL, THEBEACH,
 };
 use crate::levels::level_dir;
 use crate::video::{
@@ -192,10 +192,10 @@ pub(crate) fn rope_tick() {
 }
 
 /// Draw the rope if the current room has one (called from the game drawer,
-/// which holds the one miner lock).
-pub(crate) fn rope_draw(game: &mut Game, miner: &mut Miner) {
+/// which owns the Game).
+pub(crate) fn rope_draw(game: &mut Game) {
     if ROPE.with(|s| s.borrow().active) {
-        do_rope_drawer(game, miner);
+        do_rope_drawer(game);
     }
 }
 
@@ -203,7 +203,7 @@ pub(crate) fn rope_draw(game: &mut Game, miner: &mut Miner) {
 // Internal implementation
 // ----------------------------------------------------------------------------
 
-fn do_rope_drawer(game: &mut Game, miner: &mut Miner) {
+fn do_rope_drawer(game: &mut Game) {
     ROPE.with(|state| {
         let mut rope = state.borrow_mut();
         let data_idx = usize::try_from(rope.pos).expect("rope pos >= 0");
@@ -248,11 +248,11 @@ fn do_rope_drawer(game: &mut Game, miner: &mut Miner) {
                     if (x & 2) != 0 { 3 } else { 2 }
                 };
 
-                miner.x = if frame < 2 { willy_x } else { willy_x - 8 };
-                miner.y = willy_y;
-                miner.frame = frame;
-                miner.tile = miner.y / 8 * 32 + miner.x / 8;
-                miner.align = 4;
+                game.miner.x = if frame < 2 { willy_x } else { willy_x - 8 };
+                game.miner.y = willy_y;
+                game.miner.frame = frame;
+                game.miner.tile = game.miner.y / 8 * 32 + game.miner.x / 8;
+                game.miner.align = 4;
             }
 
             video_draw_rope_seg_inner(&mut pixels, pos, ink);
@@ -267,11 +267,11 @@ fn do_rope_drawer(game: &mut Game, miner: &mut Miner) {
 
         // Handle rope movement when holding
         if rope.hold {
-            let willy_moving = miner.moving;
+            let willy_moving = game.miner.moving;
             if willy_moving {
                 let dir = rope.dir;
                 // C: ROPE_MOVE[dir ^ willy_dir] with willy_dir = D_LEFT as 0/1.
-                let willy_left = miner.dir == Facing::Left;
+                let willy_left = game.miner.dir == Facing::Left;
                 let current_rope = game.miner_willy_rope;
                 let seg = current_rope + dir.step_sign(willy_left);
 
@@ -284,8 +284,8 @@ fn do_rope_drawer(game: &mut Game, miner: &mut Miner) {
                 }
 
                 game.miner_willy_rope = -16;
-                miner.y &= 124;
-                miner.air = 0;
+                game.miner.y &= 124;
+                game.miner.air = 0;
             }
         }
     });

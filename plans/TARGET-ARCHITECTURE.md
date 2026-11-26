@@ -197,7 +197,7 @@ Target yardsticks. These move toward their goal plan by plan:
 |---|---|---|
 | `clippy::pedantic` warnings | 303 | 0, enforced in `Cargo.toml` `[lints.clippy]` |
 | files with mutable statics / `thread_local!`s for state | 15 | 0 outside the platform shell; the audio back-channel atomics in one module |
-| `GAME_STATE` | exists (15 atomics + 4 mutexes) | gone |
+| `GAME_STATE` | gone (deleted in Phase 5, `5b905dd`; was 17 atomics + 4 mutexes at `195c4cc`, 15 at `b76a605` after Phase 1 dissolved `input`/`audio_pan_x`) | gone |
 | `Mutex` shared with the audio thread | 1 (`AUDIO_STATE`) | 0 (message passing) |
 | `REPLAY_MODE`-style mode flags in game code | yes | 0 (platform trait) |
 
@@ -222,6 +222,13 @@ one FNV constant. That's a decision, not a chore:
   which is config rather than an `#[allow]`, so the zero-`allow` rule
   survives
 
+  **Decision (2026-11-26): (a).** Digit-grouping repairs all 221 sites
+  outright and keeps full pedantic enforcement with zero exemptions,
+  and the goldens pin the values; (b) would permanently exempt sites
+  that grouping fixes. Execution is roadmap item 7, deliberately after
+  OWNED-GAME-STATE Part 2 so the mechanical sweep does not interleave
+  with the Phase 7-8 churn.
+
 The other ~82 are small idiom fixes (`doc_markdown` ×39 is just
 backticks in comments).
 
@@ -231,17 +238,19 @@ The order is chosen because each step makes the next one easier.
 Ownership comes first, because the seams and the types need an owner
 to attach to.
 
-1. **OWNED-GAME-STATE Phases 2-6.** `GAME_STATE` becomes an owned
-   `Game`. Phases 1-4 are done (`64511b7`, `e55b480`, `31c7977`,
-   `e754746`, `d6ad51b`, `41d4504`, `3072402`). The plan's
+1. **OWNED-GAME-STATE Part 1 (Phases 1-6) - done.** `GAME_STATE`
+   became an owned `Game` and is deleted (`64511b7`, `e55b480`,
+   `31c7977`, `e754746`, `d6ad51b`, `41d4504`, `3072402`, `fcc9a34`,
+   `5b905dd`, `d369e20`); `Game` owns every field.
+   The plan's
    free-function-with-`game`-parameter style is a deliberate
    *waypoint*: mechanical, small and verified. Converting
    `fn f(game: &mut Game)` into `impl Game { fn f(&mut self) }` later
    is a near-trivial rename.
 2. **OWNED-GAME-STATE Part 2 (Phases 7-8).** Fold the per-module
-   thread-locals and the video buffer into `Game`. The plan currently
-   calls Part 2 "low value". Under this target it's **required**
-   (principle 1). Update that note when Part 1 lands.
+   thread-locals and the video buffer into `Game`. **Required** under
+   this target (principle 1); the plan's older "low value" note is
+   superseded (updated in the plan itself).
 3. **METHODS (new plan).** Move behaviour onto owning types, module by
    module: `impl Miner`, `impl Robots`, `impl Room`, and `impl Game`
    for orchestration. Narrow the borrows at each leaf (principles 2-3).
@@ -258,14 +267,30 @@ to attach to.
      and a note in AGENTS.md's deviations.
 5. **AUDIO-MESSAGE-PASSING (new plan).** Make the `Mixer` pure, send it
    `AudioCommand`s, and publish the back-channel through atomics.
-   - Golden-safe in principle: replay renders a frame's samples after
-     `game_frame` (replay.rs:279-290), so applying the frame's queued
-     commands just before rendering is equivalent.
+   - Golden-safe in principle for the rendered samples: replay renders
+     a frame's samples after `game_frame` (replay.rs:279-290), so
+     applying the frame's queued commands just before rendering is
+     equivalent there. **Not** equivalent for the back-channel (see
+     the audit result below).
    - **One audit is required.** Game logic reads `audio_music_playing`
-     (loader.rs:60, title.rs:88, 123) and `audio_music_clock`
-     (game.rs:708). A *same-frame* read after a command that changes
+     (loader.rs:60, title.rs:86, 122) and `audio_music_clock`
+     (game.rs:661). A *same-frame* read after a command that changes
      those values would now see the old value. Find any such
      read-after-write before changing anything.
+   - **Audit result (2026-11-26, reviewer-assess, corrected by
+     reviewer-docs):** two same-frame read-after-write sites are
+     confirmed. (i) title.rs:226 (`do_title_init`, ticker step 4)
+     starts the title music and the same frame's drawer reads
+     `audio_music_playing` at title.rs:122 (step 5); title.rs:86 reads
+     from the next frame. Step-boundary draining fixes this pair.
+     (ii) game.rs:440 (`game_game_reset`) restarts the game music and
+     game.rs:661 (`game_draw_lives`) reads `audio_music_clock`, both
+     inside `game_start` (title.rs:58-59), i.e. within dispatch step 1
+     itself, so step-boundary draining never orders them: that read
+     must move a frame, or music commands must apply synchronously
+     mid-step. Draining only before rendering would diverge the
+     goldens in both cases. loader.rs:60 is safe: its read is at
+     least one frame after loader.rs:102's write.
 6. **DOMAIN-TYPES (new plan, continuing NARROW-TYPES).** Newtypes and
    enums for rooms, tiles, positions, colours and notes. Move the
    invariants into types and watch `.expect`/`try_from` fall.
@@ -281,6 +306,9 @@ per AGENTS.md.
 
 ## Status
 
-Steps done: OWNED-GAME-STATE Phases 1-4. The post-Phase-1 checkpoint
-in that plan is resolved: continue with Phases 2-6 (this roadmap's
-step 1), decision recorded 2026-11-26.
+Steps done: OWNED-GAME-STATE Part 1 (Phases 1-6, `d369e20` last) —
+`GAME_STATE` is gone, the owned `Game` holds everything, and the
+post-Phase-1 checkpoint is resolved (this roadmap's step 1), decision
+recorded 2026-11-26. Next on this roadmap: step 2 (OWNED-GAME-STATE Part 2,
+Phases 7-8: fold the per-module thread-locals and the video buffer
+into `Game`).

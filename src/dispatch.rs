@@ -123,11 +123,7 @@ pub(crate) fn run_pending(game: &mut Game) {
         }
         Pending::StartGame => crate::title::game_start(game),
         Pending::ReinitRoom => {
-            let mut miner = crate::game::GAME_STATE
-                .miner
-                .lock()
-                .expect("GAME_STATE.miner lock poisoned");
-            crate::game::game_init_room(game, &mut miner);
+            crate::game::game_init_room(game);
         }
     }
 }
@@ -156,11 +152,7 @@ pub(crate) fn run_ticker(game: &mut Game) {
         Screen::Title(TitlePhase::Init) => crate::title::do_title_init(game),
         Screen::Title(TitlePhase::Scroll) => crate::title::do_title_ticker(game),
         Screen::Game(GamePhase::Init) => {
-            let mut miner = crate::game::GAME_STATE
-                .miner
-                .lock()
-                .expect("GAME_STATE.miner lock poisoned");
-            crate::game::game_init_room(game, &mut miner);
+            crate::game::game_init_room(game);
         }
         Screen::Game(GamePhase::Play) => crate::game::do_game_ticker(game),
         Screen::Game(GamePhase::Pause) => crate::game::do_pause_ticker(game),

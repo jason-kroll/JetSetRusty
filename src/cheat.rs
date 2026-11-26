@@ -1,6 +1,6 @@
 use crate::common::Key;
 use crate::dispatch::Pending;
-use crate::game::{FIRSTLANDING, GAME_STATE, Game, game_cheat_enabled, game_pause};
+use crate::game::{FIRSTLANDING, Game, game_cheat_enabled, game_pause};
 use crate::game_main::system_is_key;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -110,11 +110,7 @@ fn code_progress(pos: usize, key: Key) -> usize {
 pub(crate) fn cheat_code_entry(game: &mut Game, key: Key) {
     static CHEAT_POS: AtomicUsize = AtomicUsize::new(0);
 
-    let y = GAME_STATE
-        .miner
-        .lock()
-        .expect("GAME_STATE.miner lock poisoned")
-        .y;
+    let y = game.miner.y;
     // C gates on the room and Willy's height first, then the code word
     let on_entry_floor = game.level == FIRSTLANDING && y == FIRSTLANDING_FLOOR_Y;
     let pos = if on_entry_floor {

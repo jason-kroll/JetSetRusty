@@ -1,13 +1,15 @@
 # PLAN: replace the GAME_STATE static with an owned `Game`
 
-> **PHASES 1-4 COMPLETE - in progress.** The post-Phase-1 checkpoint is resolved: continue with Phases 2-6 (decision recorded 2026-11-26 in *Checkpoint after Phase 1* below and in plans/TARGET-ARCHITECTURE.md roadmap step 1). Commit list in *Status* at the bottom.
+> **PART 1 COMPLETE (Phases 1-6).** Part 2 (Phases 7-8, folding the per-module thread-locals and the video buffer into `Game`) is the remaining work. Commit list in *Status* at the bottom.
 
 Task: replace `static GAME_STATE: LazyLock<GameState>` (game.rs:222), a
 process-global of 17 atomics and 4 mutexes, with a plain
 `struct Game` that `run()` and `replay::run()` own and pass down as
 `&mut Game`. Part 1 (Phases 1-6) retires `GAME_STATE` completely.
-Part 2 (Phases 7-8) is optional. It folds in the per-module
-thread-locals and the video buffer, now that the context exists.
+Part 2 (Phases 7-8) is the remaining work; TARGET-ARCHITECTURE.md
+principle 1 makes it required, not optional (see *Part 2*). It folds
+in the per-module thread-locals and the video buffer, now that the
+context exists.
 
 **Phase 1 stands alone, and there is a checkpoint after it.** Phase 1
 needs no `Game` and is an improvement on its own terms. After it lands,
@@ -428,8 +430,8 @@ valuable on its own; nothing after it is required. Questions to settle:
   two fields is a fine resting place.
 
 **Decision (2026-11-26): yes, continue.** TARGET-ARCHITECTURE.md's
-roadmap makes Part 1 step 1, so Phases 2-6 are queued work, and Phase 2
-(`31c7977`) is done; see *Status*.
+roadmap makes Part 1 step 1. Part 1 is now fully delivered (Phases 1-6,
+see *Status*); Part 2 remains.
 
 ### Phase 2 — introduce `Game`, move `rng`
 
@@ -641,8 +643,9 @@ Watch:
   - Update the Architecture intro paragraph.
 - Mark Part 1 complete below, with the commit list.
 
-**Stop point A.** The static is gone. Everything after this is
-optional and independently valuable.
+**Stop point A.** The static is gone. Part 2 (Phases 7-8) is required
+under TARGET-ARCHITECTURE.md principle 1, not optional (see *Part 2*);
+each phase after this is still independently valuable.
 
 ---
 
@@ -689,12 +692,32 @@ Watch:
   it in `Game::new` unconditionally rather than measuring first.
   libtest threads default to a 2 MiB stack, and a large by-value
   `Game` on the stack in every test is a needless risk.
+- **Multi-field sites.** Three bodies touch two modules' state at once:
+  `robots_ticker` (robots.rs:1350) steps each robot with
+  `&game.miner` while iterating the robots array; `do_rope_drawer`
+  (rope.rs:206) holds the rope state while writing `game.miner` /
+  `game.miner_willy_rope` and locking `VIDEO_PIXEL` (rope.rs:221);
+  `Robot::draw` (Phase 8) iterates the robots while drawing into
+  `game.video`. Once the thread-locals are plain fields these stay
+  legal as disjoint field borrows; reach for
+  `let Game { a, b, .. } = game;` only if a whole-`game` call is
+  added inside (see *Design*).
+- **dispatch.rs is not settled after Phase 3.** The game-less
+  tickers/drawers (`do_title_drawer`, `do_codes_drawer`,
+  `robots_drawer`, `rope_tick`, `die_drawer`, `gameover_drawer`, ...)
+  gain `&mut Game`, so the `run_ticker`/`run_drawer` arms change in
+  every Phase 7 commit.
 
 ### Phase 8 — move video into `Game`
 
 Move `VIDEO_PIXEL` (video.rs:68, `LazyLock<Mutex<Vec<Pixel>>>`),
 `TEXT_INK` (video.rs:78), `FRAMEBUFFER` (game_main.rs:159) and
 `BORDER_INDEX` (game_main.rs:170) into `game.video: Video`.
+`do_rope_drawer` (rope.rs:206) is the one caller outside video.rs
+that locks `VIDEO_PIXEL` directly (rope.rs:221, alongside
+`video_pixel_has_willy`); its body touches `rope`, `miner`,
+`miner_willy_rope` and the video buffer at once, so watch the field
+borrows there (disjoint fields are fine; see Phase 7).
 
 Change:
 
@@ -717,8 +740,10 @@ now draws into its own world.
 Watch:
 
 - `Robot::draw` iterates `game.robots` while drawing into
-  `game.video`. Those are disjoint fields: use
-  `let Game { robots, video, .. } = game;`.
+  `game.video`. Those are disjoint fields, so plain
+  `game.robots`/`game.video` borrows compile; destructure
+  (`let Game { robots, video, .. } = game;`) only if a whole-`game`
+  call is added inside (see Phase 7's rule).
 
 ---
 
@@ -821,7 +846,7 @@ stands. It also missed that 802's `mode` writes are read by 824's path
 (`robots_init`, robots.rs:1388); that is now in *Why*, and its
 conclusion (harmless) stands.
 
-## Status: PHASES 1-4 COMPLETE (Phases 5-6 next)
+## Status: PART 1 COMPLETE (Phases 1-6); Part 2 (Phases 7-8) next
 
 Gates green after each commit (`cargo fmt --check`, `cargo clippy
 --all-targets --locked -- -D warnings`, `cargo test --locked`,
@@ -882,6 +907,24 @@ Gates green after each commit (`cargo fmt --check`, `cargo clippy
 - `3072402` P4c: miner_willy_rope and miner_attr_split into `Game` as
   i32 (init 0 and 6). GAME_STATE is now just Mutex<Miner>.
   rope_draw/do_rope_drawer take &mut Game.
+- `fcc9a34`: drop `Copy` from `Miner` (keep `Clone`) so a by-value
+  `game.miner` read is a compile error instead of a silent fork; the
+  two deliberate respawn-snapshot copies (miner_save/miner_restore)
+  became explicit `.clone()` — the compiler found exactly those two.
+- `5b905dd` P5: `miner: Miner` moves into `Game`; `GameState` and
+  `GAME_STATE` are deleted outright (an empty shell would trip
+  dead_code, so Phase 6 is docs-only). All ~15 miner lock sites go
+  away; boundary fns that took `&mut Miner` from the pass lock
+  collapse to just `game` (game_init_room, game_change_level,
+  miner_ticker, miner_drawer, move_left_right, update_dir,
+  do_miner_ticker, robots_ticker, rope_draw, miner_save,
+  miner_restore, miner_init); pure physics leaves keep
+  `&Miner`/`&mut Miner`. Replay set directives write game.miner
+  directly. The change_level_above_guard test uses one Game world.
+- `d369e20` Phase 6 (docs only; `GAME_STATE` itself was deleted in
+  `5b905dd`, an empty shell would trip dead_code): AGENTS.md's `Game`
+  section, borrow rule and module-table rows; plan banners and
+  statuses; replay.rs comment wording.
 
 Phase 2 review (reviewer-p2 subagent, reviewer.toml profile): verdict
 ACCEPT, no critical findings, no warnings. It verified seeding
@@ -905,6 +948,19 @@ leaf params in levels.rs, robots_ticker's one-load-per-tick, replay
 set-directive placement, and that no read moved across a write in the
 frame. Applied its one finding: an em-dash in the new Game::new
 comment (fixed in the 4a commit via rebase).
+
+Phase 5 review (reviewer-p5 subagent, reviewer.toml profile): verdict
+ACCEPT-WITH-CHANGES, no behavioural defects. It verified every
+game.miner use is a field access, borrow, or one of exactly two
+explicit .clone() calls; the two-phase borrow sites
+(is_solid(game.miner.tile + .., &mut game.miner)) alias nothing
+(left-to-right evaluation); all game_change_level call sites mutate
+game.miner; re-entrancy is inexpressible with GAME_STATE gone; the
+respawn clone semantics match the old Copy assignment; replay set
+writes land at the same frame point. Applied its four comment fixes
+(miner.rs header, robots_ticker doc, tests/replay.rs rationale) in
+the Phase 6 docs commit, and added tests/replay.rs to the Phase 6
+list.
 
 Phase 3 review (reviewer-p3 subagent, reviewer.toml profile): verdict
 ACCEPT-WITH-CHANGES, no behavioural defect. It verified the timing

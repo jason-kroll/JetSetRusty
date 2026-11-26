@@ -67,7 +67,7 @@ pub(crate) fn game_start(game: &mut Game) {
     }
     level_restore_items();
 
-    miner_init(game.level);
+    miner_init(game);
 
     if game.cheat_enabled {
         robots_draw_cheat();

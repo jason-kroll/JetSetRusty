@@ -22,8 +22,6 @@ use crate::rope::rope_init;
 
 use std::cell::Cell;
 
-use std::sync::{LazyLock, Mutex};
-
 // Public constants (from state.h)
 pub(crate) const LIVES: usize = (18 * 8 + 4) * WIDTH as usize + 4;
 pub(crate) const STATUS: usize = 21 * 8 + 4;
@@ -96,8 +94,12 @@ impl Facing {
     }
 }
 
-// miner struct (from state.h)
-#[derive(Clone, Copy, Debug, Default)]
+// miner struct (from state.h). Clone but NOT Copy since OWNED-GAME-STATE
+// Phase 5: a by-value read of game.miner used to compile silently (Miner
+// was Copy) and fork the source of truth; without Copy it is a compile
+// error, and the two deliberate copies (miner_save/miner_restore) are
+// explicit .clone() calls.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Miner {
     // Initialize to all zeros w/ Default
     pub(crate) x: i32,
@@ -111,15 +113,15 @@ pub(crate) struct Miner {
     pub(crate) jump: i32,
 }
 
-/// The owned world (plans/OWNED-GAME-STATE.md). Phases move one kind of
-/// field in at a time; until Phase 6 the rest of the shared state still
-/// lives in GAME_STATE below, so a Game and GAME_STATE coexist and each
-/// phase is still a correct program on its own.
+/// The owned world (plans/OWNED-GAME-STATE.md). Phases 2-5 moved every
+/// piece of shared state in (rng, dispatch, scalars, clocks, the
+/// Willy-adjacent atomics, and finally the miner); Phase 6 only retires
+/// the last doc references.
 pub(crate) struct Game {
     pub(crate) rng: GlibcRand,
     pub(crate) dispatch: Dispatch,
     // Scalar game flow (Phase 4a): plain types, same widths as the old
-    // atomics; initial values reproduce the old GAME_STATE initializer.
+    // atomics; initial values reproduce the old global initializer.
     pub(crate) level: i32,
     pub(crate) mode: GameMode,
     pub(crate) lives: i32,
@@ -139,6 +141,8 @@ pub(crate) struct Game {
     // Willy-adjacent (Phase 4c).
     pub(crate) miner_willy_rope: i32,
     pub(crate) miner_attr_split: i32,
+    // Willy himself (Phase 5): a plain field now, the Mutex is gone.
+    pub(crate) miner: Miner,
 }
 
 impl Game {
@@ -170,14 +174,9 @@ impl Game {
             timer: Timer::default(),
             miner_willy_rope: 0,
             miner_attr_split: 6,
+            miner: Miner::default(),
         }
     }
-}
-
-// Game state structure (private). Phases 4a-4c moved everything but the
-// miner into Game; only the miner lock remains here until Phase 5.
-pub(crate) struct GameState {
-    pub(crate) miner: Mutex<Miner>,
 }
 
 /// The status-bar clock — C's `gameScoreClock[3]` (minutes, hours, am/pm)
@@ -231,16 +230,11 @@ const LEVEL_BORDER: [i32; 60] = [
     5, 2, 1, 2, 5, 1, 2, 2, 5, 5, //
 ];
 
-pub(crate) static GAME_STATE: LazyLock<GameState> = LazyLock::new(|| GameState {
-    miner: Mutex::new(Miner::default()),
-});
-
 // Game functions
 //
 // Runs exactly once as the Game(Init) phase's ticker: it sets up the room,
-// then moves the phase to Play (or PausedDrawOnce when paused). Takes the
-// miner explicitly — callers hold the one miner lock for the whole call.
-pub(crate) fn game_init_room(game: &mut Game, miner: &mut Miner) {
+// then moves the phase to Play (or PausedDrawOnce when paused).
+pub(crate) fn game_init_room(game: &mut Game) {
     level_init(game.level);
     robots_init(game);
     rope_init(game.level);
@@ -251,7 +245,7 @@ pub(crate) fn game_init_room(game: &mut Game, miner: &mut Miner) {
     let border_value = LEVEL_BORDER[usize::try_from(current_level).expect("level 0..59")];
     system_border(u8::try_from(border_value).expect("border palette index"));
 
-    miner_save(game.level, miner);
+    miner_save(game);
 
     game.miner_attr_split = 6;
     if game.level == SWIMMINGPOOL {
@@ -337,8 +331,6 @@ pub(crate) fn do_game_responder(game: &mut Game, key: Key) {
 }
 
 pub(crate) fn do_game_drawer(game: &mut Game) {
-    let state = &*GAME_STATE;
-
     if !game.frame {
         return;
     }
@@ -357,11 +349,10 @@ pub(crate) fn do_game_drawer(game: &mut Game) {
         return;
     }
 
-    // One miner lock for the miner and rope draw passes.
-    let mut miner = state.miner.lock().expect("GAME_STATE.miner lock poisoned");
-    miner_drawer(game, &miner);
-    rope::rope_draw(game, &mut miner);
-    drop(miner);
+    // Miner and rope draw passes read game.miner directly now (Phase 5:
+    // the miner is a plain field, no lock).
+    miner_drawer(game);
+    rope::rope_draw(game);
 
     if CLOCK_REDRAW.with(Cell::get) {
         do_draw_clock(game);
@@ -474,17 +465,17 @@ pub(crate) fn game_cheat_enabled(game: &mut Game) {
     robots_draw_cheat();
 }
 
-pub(crate) fn game_change_level(game: &mut Game, dir: Direction, miner: &mut Miner) {
+pub(crate) fn game_change_level(game: &mut Game, dir: Direction) {
     // int level = level_dir(dir)
     let level = level_dir(game.level, dir);
 
     // Special case for R_ABOVE from THEDRIVE or FIRSTLANDING
     if dir == Direction::Above
-        && ((level == THEDRIVE && miner.x > 22 && miner.x < 32)
-            || (level == FIRSTLANDING && miner.x > 182))
+        && ((level == THEDRIVE && game.miner.x > 22 && game.miner.x < 32)
+            || (level == FIRSTLANDING && game.miner.x > 182))
     {
         // minerWilly.air = 2; return
-        miner.air = 2;
+        game.miner.air = 2;
         return;
     }
 
@@ -495,41 +486,41 @@ pub(crate) fn game_change_level(game: &mut Game, dir: Direction, miner: &mut Min
     match dir {
         Direction::Above => {
             // minerWilly.y = 13 * 8 = 104
-            miner.y = 13 * 8;
+            game.miner.y = 13 * 8;
             // minerWilly.x = (minerWilly.tile & 31) * 8
-            miner.x = (miner.tile & 31) * 8;
+            game.miner.x = (game.miner.tile & 31) * 8;
             // minerWilly.tile = 13 * 32 + (minerWilly.tile & 31)
-            miner.tile = 13 * 32 + (miner.tile & 31);
+            game.miner.tile = 13 * 32 + (game.miner.tile & 31);
             // minerWilly.align = 4
-            miner.align = 4;
+            game.miner.align = 4;
             // minerWilly.air = 0
-            miner.air = 0;
+            game.miner.air = 0;
         }
         Direction::Right => {
             // minerWilly.x = 0
-            miner.x = 0;
+            game.miner.x = 0;
             // minerWilly.tile &= ~31
-            miner.tile &= !31;
+            game.miner.tile &= !31;
         }
         Direction::Below => {
             // if (minerWilly.air < 11) { minerWilly.air = 2; }
-            if miner.air < 11 {
-                miner.air = 2;
+            if game.miner.air < 11 {
+                game.miner.air = 2;
             }
             // minerWilly.y = 0
-            miner.y = 0;
+            game.miner.y = 0;
             // minerWilly.tile &= 31
-            miner.tile &= 31;
+            game.miner.tile &= 31;
         }
         Direction::Left => {
             // minerWilly.x = 30 * 8 = 240
-            miner.x = 30 * 8;
+            game.miner.x = 30 * 8;
             // minerWilly.tile |= 30
-            miner.tile |= 30;
+            game.miner.tile |= 30;
         }
     }
 
-    game_init_room(game, miner);
+    game_init_room(game);
 }
 
 pub(crate) fn do_draw_once(game: &mut Game) {
@@ -541,8 +532,6 @@ pub(crate) fn do_draw_once(game: &mut Game) {
 }
 
 pub(crate) fn do_game_ticker(game: &mut Game) {
-    let state = &*GAME_STATE;
-
     // Inactivity check: pause after 5 minutes when music stopped
     if !game.music {
         let old = game.inactivity_timer;
@@ -565,11 +554,9 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
         return;
     }
 
-    // Tick level and robots. The miner lock is taken once here and passed
-    // down; nothing below re-locks it.
+    // Tick level and robots.
     level_ticker();
-    let mut miner = state.miner.lock().expect("GAME_STATE.miner lock poisoned");
-    robots_ticker(game.clock_ticks, &miner);
+    robots_ticker(game);
 
     // GM_TOILET mode: return to title after timeout
     if game.mode == GameMode::Toilet {
@@ -583,13 +570,13 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
     }
 
     // Tick miner
-    miner_ticker(game, &mut miner);
+    miner_ticker(game);
 
     // GM_RUNNING mode
     if game.mode == GameMode::Running {
-        miner.frame |= 1;
+        game.miner.frame |= 1;
 
-        if miner.x == 224 && game.level == THEBATHROOM {
+        if game.miner.x == 224 && game.level == THEBATHROOM {
             game.mode = GameMode::Toilet;
             robots_flush();
             game.clock_ticks = 0;
@@ -600,15 +587,14 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
     // GM_MARIA mode: check for victory
     if game.mode == GameMode::Maria
         && game.level == MASTERBEDROOM
-        && miner.air == 0
-        && miner.x == 40
+        && game.miner.air == 0
+        && game.miner.x == 40
     {
         game.mode = GameMode::Running;
     }
 
     // Tick rope
     rope::rope_tick();
-    drop(miner);
 
     // Tick clock
     clock_ticker(game);
@@ -630,7 +616,8 @@ pub(crate) fn game_got_item(game: &mut Game, pan_x: i32) {
     }
 
     // C: audioPanX = minerWilly.x; Audio_Sfx(SFX_ITEM). pan_x is passed in
-    // because the caller holds the miner lock.
+    // because the caller reads game.miner.x (borrow-wise the field is
+    // borrowed for the call).
     audio_sfx(Sfx::Item, pan_x);
 }
 
@@ -745,64 +732,39 @@ mod tests {
 
     #[test]
     fn change_level_above_guard() {
-        // level now lives on the owned Game (world); the miner is still in
-        // GAME_STATE until Phase 5, so this test sets up both worlds.
-        let state = &*GAME_STATE;
+        // level and the miner both live on the owned Game now (Phases 4a/5).
         let mut world = Game::new(0);
         let above = Direction::Above;
 
         // Set current room + Willy's x (tile kept consistent).
         let setup = |world: &mut Game, level: i32, x: i32| {
             world.level = level;
-            let mut m = state.miner.lock().expect("GAME_STATE.miner lock poisoned");
-            m.x = x;
-            m.y = 104;
-            m.tile = 13 * 32 + (x / 8);
-            m.air = 0;
+            world.miner.x = x;
+            world.miner.y = 104;
+            world.miner.tile = 13 * 32 + (x / 8);
+            world.miner.air = 0;
         };
         let change = |world: &mut Game, dir: Direction| {
-            let mut m = state.miner.lock().expect("GAME_STATE.miner lock poisoned");
-            game_change_level(world, dir, &mut m);
+            game_change_level(world, dir);
         };
 
         // Guarded: entering The Drive from below with 22 < x < 32 is blocked.
         setup(&mut world, 45, 25);
         change(&mut world, above);
         assert_eq!(world.level, 45);
-        assert_eq!(
-            state
-                .miner
-                .lock()
-                .expect("GAME_STATE.miner lock poisoned")
-                .air,
-            2
-        );
+        assert_eq!(world.miner.air, 2);
 
         // Guarded: entering First Landing from below with x > 182 is blocked.
         setup(&mut world, 22, 200);
         change(&mut world, above);
         assert_eq!(world.level, 22);
-        assert_eq!(
-            state
-                .miner
-                .lock()
-                .expect("GAME_STATE.miner lock poisoned")
-                .air,
-            2
-        );
+        assert_eq!(world.miner.air, 2);
 
         // Boundaries are strict: x == 22 and x == 182 are NOT blocked.
         setup(&mut world, 45, 22);
         change(&mut world, above);
         assert_eq!(world.level, THEDRIVE); // 4
-        assert_eq!(
-            state
-                .miner
-                .lock()
-                .expect("GAME_STATE.miner lock poisoned")
-                .y,
-            104
-        ); // Above branch repositions
+        assert_eq!(world.miner.y, 104); // Above branch repositions
 
         setup(&mut world, 22, 182);
         change(&mut world, above);

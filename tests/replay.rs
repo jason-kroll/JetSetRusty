@@ -3,7 +3,8 @@
 // Each tests/scenarios/<name>.txt is replayed headlessly (`jetsetrusty
 // --replay`, see src/replay.rs), and its per-frame video and audio hashes must
 // match tests/golden/<name>.hashes exactly. Each replay runs in its own
-// process, because the game's state is global.
+// process; the harness builds its own Game (Game::new(script.seed)) per run,
+// so no state leaks between scenarios.
 //
 // After an intentional change to the game's output, regenerate the goldens:
 //
