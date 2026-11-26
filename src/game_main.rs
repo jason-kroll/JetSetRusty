@@ -1,5 +1,5 @@
 use crate::common::{HEIGHT, Key, WIDTH};
-use crate::game::GAME_STATE;
+use crate::game::{GAME_STATE, Game};
 use crate::misc::{
     Timer, Viewport, colour_rgb, timer_set, timer_update, video_viewport, windowed_size,
 };
@@ -184,10 +184,6 @@ pub(crate) fn do_quit() {
     GAME_RUNNING.store(false, Relaxed);
 }
 
-pub(crate) fn system_rnd() -> i32 {
-    crate::rng::rand()
-}
-
 /// Is this key held? Maps the Key to its SDL keycode/scancode through the
 /// poll tables, which are indexed by Key value (C's sdlKey layout — only
 /// Left..=T, values 0..=35, have slots).
@@ -362,11 +358,17 @@ fn present_frame(texture: &mut Texture) {
 // exact same frame logic. The four reads happen at exactly these points, in
 // this order — a screen write from an earlier phase is visible later in the
 // same frame, and a queued pending only on the next frame (see dispatch.rs).
-pub(crate) fn game_frame(timer_flash: &mut Timer, mut next_input: impl FnMut() -> Option<Key>) {
-    crate::dispatch::run_pending();
+// `game` is the owned world (plans/OWNED-GAME-STATE.md; Phase 2 moves the rng
+// into it); each step takes it only as far as a moved field is needed.
+pub(crate) fn game_frame(
+    game: &mut Game,
+    timer_flash: &mut Timer,
+    mut next_input: impl FnMut() -> Option<Key>,
+) {
+    crate::dispatch::run_pending(game);
     while let Some(input) = next_input() {
         if input != Key::None {
-            crate::dispatch::run_responder(input);
+            crate::dispatch::run_responder(game, input);
         }
     }
     crate::dispatch::run_ticker();
@@ -404,10 +406,6 @@ pub(crate) fn build_version() -> &'static str {
 
 pub(crate) fn set_replay_held(keys: Option<Vec<i32>>) {
     REPLAY_HELD.with(|h| *h.borrow_mut() = keys);
-}
-
-pub(crate) fn seed_rng(seed: u32) {
-    crate::rng::srand(seed);
 }
 
 pub(crate) fn game_running() -> bool {
@@ -688,8 +686,8 @@ pub(crate) fn run() -> ExitCode {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     // C's srand(time(NULL)) truncates time_t to unsigned int: keep the low
-    // 32 bits exactly.
-    crate::rng::srand(u32::try_from(now & 0xffff_ffff).expect("masked to 32 bits"));
+    // 32 bits exactly. Game::new seeds the world's generator with it.
+    let mut game = Game::new(u32::try_from(now & 0xffff_ffff).expect("masked to 32 bits"));
 
     audio_init();
 
@@ -734,7 +732,7 @@ pub(crate) fn run() -> ExitCode {
         let frame = timer_update(&mut timer_frame);
 
         for _ in 0..frame {
-            game_frame(&mut timer_flash, system_get_event);
+            game_frame(&mut game, &mut timer_flash, system_get_event);
         }
 
         present_frame(&mut texture);

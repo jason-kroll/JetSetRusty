@@ -3,8 +3,9 @@
 use crate::common::Key::{Enter, Escape, K1, K2, K3, K4};
 use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{Pending, Screen, TitlePhase, queue_pending};
-use crate::game::GAME_STATE;
-use crate::game_main::{do_quit, system_border, system_rnd};
+use crate::game::{GAME_STATE, Game};
+use crate::game_main::{do_quit, system_border};
+use crate::rng::GlibcRand;
 
 use crate::video::{video_draw_robot, video_pixel_fill, video_write, video_write_large};
 use std::cell::RefCell;
@@ -14,8 +15,8 @@ thread_local! {
     static CODES_STATE: RefCell<CodesState> = const { RefCell::new(CodesState::new()) };
 }
 
-pub(crate) fn do_codes_responder(key: Key) {
-    CODES_STATE.with(|c| c.borrow_mut().do_codes_responder(key));
+pub(crate) fn do_codes_responder(game: &mut Game, key: Key) {
+    CODES_STATE.with(|c| c.borrow_mut().do_codes_responder(key, &mut game.rng));
 }
 
 pub(crate) fn do_codes_ticker() {
@@ -28,8 +29,8 @@ pub(crate) fn do_codes_drawer() {
 
 /// The codes screen's enter work, run when Pending::Enter(Screen::Codes) is
 /// consumed; the screen itself is installed by the dispatcher.
-pub(crate) fn codes_enter() {
-    CODES_STATE.with(|c| c.borrow_mut().codes_enter());
+pub(crate) fn codes_enter(game: &mut Game) {
+    CODES_STATE.with(|c| c.borrow_mut().codes_enter(&mut game.rng));
 }
 
 pub(crate) struct CodesState {
@@ -76,10 +77,10 @@ impl CodesState {
         (i32::from(self.code[p]) - 1) << s
     }
 
-    fn get_code(&mut self) {
+    fn get_code(&mut self, rng: &mut GlibcRand) {
         let mut location: [u8; 5] = [0x02, 0x07, b' ', b' ', 0x00];
 
-        self.needed = system_rnd() % 180;
+        self.needed = rng.rand() % 180;
 
         location[2] = u8::try_from(self.needed % 18).expect("needed < 180 so %18 < 18") + b'A';
         location[3] = u8::try_from(self.needed / 18).expect("needed < 180 so /18 < 10") + b'0';
@@ -135,7 +136,7 @@ impl CodesState {
     }
 
     // b"" byte-string literals carry the interior nul bytes these control strings need
-    fn do_codes_responder(&mut self, key: Key) {
+    fn do_codes_responder(&mut self, key: Key, rng: &mut GlibcRand) {
         match key {
             K1 => self.key = CodesKey::Digit(1), // blue
             K2 => self.key = CodesKey::Digit(2), // red
@@ -168,7 +169,7 @@ impl CodesState {
                     b"\x01\x00\x02\x05Sorry, try code at location     \x00",
                 );
                 self.attempt = Attempt::Second;
-                self.get_code();
+                self.get_code(rng);
             }
 
             Escape => do_quit(),
@@ -178,7 +179,7 @@ impl CodesState {
     }
 
     // b"" byte-string literals carry the interior nul bytes these control strings need
-    fn codes_enter(&mut self) {
+    fn codes_enter(&mut self, rng: &mut GlibcRand) {
         system_border(0);
         video_pixel_fill(0, WIDTH * HEIGHT);
         video_write_large(
@@ -195,7 +196,7 @@ impl CodesState {
         video_write(88 * WIDTH + 12 * 8 - 1, c"\x15".to_bytes_with_nul());
         video_draw_robot(88 * WIDTH + 11 * 8, &CODES_SPRITE[3], 4);
 
-        self.get_code();
+        self.get_code(rng);
     }
 }
 

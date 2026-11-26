@@ -11,6 +11,7 @@
 // frame's ticker/drawer, while a queued pending only fires on the next frame.
 
 use crate::common::Key;
+use crate::game::Game;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,14 +123,14 @@ pub(crate) fn set_screen(s: Screen) {
 }
 
 /// Consume and run the queued pending command, if any (game_frame step 1).
-pub(crate) fn run_pending() {
+pub(crate) fn run_pending(game: &mut Game) {
     let p = with_dispatch(|d| d.pending.take());
     let Some(p) = p else { return };
     match p {
         Pending::Enter(s) => {
             set_screen(s);
             if let Screen::Codes = s {
-                crate::codes::codes_enter();
+                crate::codes::codes_enter(game);
             }
         }
         Pending::StartGame => crate::title::game_start(),
@@ -145,10 +146,10 @@ pub(crate) fn run_pending() {
 
 /// Run the current screen's responder (game_frame step 2, once per input
 /// key). The key is passed in, not stored: no ticker or drawer reads it.
-pub(crate) fn run_responder(key: Key) {
+pub(crate) fn run_responder(game: &mut Game, key: Key) {
     match dispatch().screen {
         Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_responder(),
-        Screen::Codes => crate::codes::do_codes_responder(key),
+        Screen::Codes => crate::codes::do_codes_responder(game, key),
         Screen::Title(_) => crate::title::do_title_responder(key),
         Screen::Game(_) => crate::game::do_game_responder(key),
         Screen::Loader(LoaderPhase::Enter | LoaderPhase::Bar)
@@ -217,6 +218,7 @@ mod tests {
 
     #[test]
     fn pending_is_consumed_once_at_run_pending() {
+        let mut game = Game::new(0);
         with_dispatch(|d| {
             d.screen = Screen::Codes;
             d.pending = None;
@@ -225,11 +227,11 @@ mod tests {
         // Queued, but not yet visible as the screen: pending fires at the
         // next frame's step 1, not at queue time.
         assert_eq!(dispatch().screen, Screen::Codes);
-        run_pending();
+        run_pending(&mut game);
         assert_eq!(dispatch().screen, Screen::Die(DiePhase::Init));
         assert_eq!(dispatch().pending, None);
         // Consumed: a second run_pending does not re-fire the enter.
-        run_pending();
+        run_pending(&mut game);
         assert_eq!(dispatch().screen, Screen::Die(DiePhase::Init));
         assert_eq!(dispatch().pending, None);
     }

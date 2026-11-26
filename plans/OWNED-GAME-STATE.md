@@ -1,6 +1,6 @@
 # PLAN: replace the GAME_STATE static with an owned `Game`
 
-> **PHASE 1 COMPLETE - checkpoint open.** Phases 2-6 are undecided, not queued: read *Checkpoint after Phase 1* before starting any work here. Commit list in *Status* at the bottom.
+> **PHASES 1-2 COMPLETE - in progress.** The post-Phase-1 checkpoint is resolved: continue with Phases 2-6 (decision recorded 2026-11-26 in *Checkpoint after Phase 1* below and in plans/TARGET-ARCHITECTURE.md roadmap step 1). Commit list in *Status* at the bottom.
 
 Task: replace `static GAME_STATE: LazyLock<GameState>` (game.rs:222), a
 process-global of 17 atomics and 4 mutexes, with a plain
@@ -427,6 +427,10 @@ valuable on its own; nothing after it is required. Questions to settle:
 - If no, record the decision in *Status* and stop. `GAME_STATE` minus
   two fields is a fine resting place.
 
+**Decision (2026-11-26): yes, continue.** TARGET-ARCHITECTURE.md's
+roadmap makes Part 1 step 1, so Phases 2-6 are queued work, and Phase 2
+(`31c7977`) is done; see *Status*.
+
 ### Phase 2 — introduce `Game`, move `rng`
 
 **Why `rng` first:** it has one consumer (`system_rnd`,
@@ -451,8 +455,9 @@ Change:
 - Plumb `game` through `game_frame`, then `run_pending`
   (`Pending::Enter(Codes)` calls `codes_enter`) and `run_responder`
   (the codes responder can re-roll).
-- The rng.rs unit test pins the generator and doesn't care where it
-  lives, so it stays as is.
+- The rng.rs unit test pins the generator; the vectors stay as is,
+  only the harness calls moved off the free fns onto a local
+  `GlibcRand` (done in `31c7977`).
 
 Watch:
 
@@ -816,11 +821,12 @@ stands. It also missed that 802's `mode` writes are read by 824's path
 (`robots_init`, robots.rs:1388); that is now in *Why*, and its
 conclusion (harmless) stands.
 
-## Status: PHASE 1 COMPLETE (checkpoint: deciding on Phases 2-6)
+## Status: PHASES 1-2 COMPLETE (Phases 3-6 next)
 
 Gates green after each commit (`cargo fmt --check`, `cargo clippy
---all-targets -- -D warnings`, `cargo test`, `cargo build`); goldens
-byte-identical throughout, never `UPDATE_GOLDEN=1`:
+--all-targets --locked -- -D warnings`, `cargo test --locked`,
+`cargo build --locked`); goldens byte-identical throughout, never
+`UPDATE_GOLDEN=1`:
 
 - `64511b7` P1a: input key passed to responders (`run_responder(key)`);
   `system_get_event` returns `Option<Key>`; `GameState.input`, its
@@ -830,6 +836,27 @@ byte-identical throughout, never `UPDATE_GOLDEN=1`:
   pan)`; `GameState.audio_pan_x` deleted. Checked against the C
   original: every `audioPanX` store there also directly precedes its
   SFX call.
+- `31c7977` P2: introduce `Game`, move `rng` into it. `Game { rng }`
+  with `Game::new(seed)` = `GlibcRand::new()` + `srand(seed)` (srand
+  fully reinitializes the generator, so a seed lands in the same
+  state as the old lazy `Mutex` + `seed_rng`); free `rng::srand`/
+  `rand`, `system_rnd` and `seed_rng` deleted; `game_frame(game, ..)`
+  plumbs `&mut Game` only through `run_pending`/`run_responder`, the
+  two steps that reach the rng (`codes_enter` and the codes responder
+  re-roll). Unit tests stay at 68 (the rng test's vectors are
+  unchanged; only its calls moved onto a local `GlibcRand`).
+
+Phase 2 review (reviewer-p2 subagent, reviewer.toml profile): verdict
+ACCEPT, no critical findings, no warnings. It verified seeding
+equivalence edge cases (srand reinitializes every field, so state is
+a pure function of seed; seed 0 maps to 1), that no reader of the old
+global rng path remains, that the codes.rs wrapper borrows are sound
+(RefCell on CODES_STATE, &mut game.rng on disjoint data, no
+re-entrant CODES_STATE access), that run_ticker/run_drawer correctly
+stay game-less, and that the rng.rs/dispatch.rs test rewrites are
+equivalent. Nothing applied except its wording fix to the Phase 2
+bullet above. Its one coverage note: the Attempt::Second re-roll in
+codes.rs is golden-uncovered (recorded in the commit message).
 
 Phase 1 review (fresh Sonnet subagent, reviewer.md prompt): no critical
 findings, no warnings. It verified responder-only reads of `input`, a

@@ -36,10 +36,10 @@
 use crate::audio::{audio_init, audio_output};
 use crate::common::{HEIGHT, WIDTH};
 use crate::dispatch::{GamePhase, Screen, set_screen};
-use crate::game::GameMode;
+use crate::game::{Game, GameMode};
 use crate::game_main::{
-    SAMPLERATE, TICKRATE, border_index, game_frame, game_running, map_keycode, seed_rng,
-    set_replay_held, set_replay_mode, with_framebuffer,
+    SAMPLERATE, TICKRATE, border_index, game_frame, game_running, map_keycode, set_replay_held,
+    set_replay_mode, with_framebuffer,
 };
 use crate::misc::{Timer, VIDEO_COLOUR, timer_set};
 // SDL3's SDLK_* constants (SDL_Keycode, a u32 newtype); letters and digits
@@ -209,7 +209,7 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
 
     // The same setup live play does, minus SDL.
     set_replay_mode();
-    seed_rng(script.seed);
+    let mut game = Game::new(script.seed);
     audio_init();
     let mut timer_flash = Timer::default();
     // rate == 0 here (25/480): timer_update yields only 0/1, the exact bool
@@ -276,7 +276,7 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
             .iter()
             .filter(|p| p.frame == frame)
             .map(|p| map_keycode(p.sym));
-        game_frame(&mut timer_flash, || events.next());
+        game_frame(&mut game, &mut timer_flash, || events.next());
 
         // Exactly SAMPLERATE samples per TICKRATE frames (367 or 368 each).
         let f = u64::from(frame);

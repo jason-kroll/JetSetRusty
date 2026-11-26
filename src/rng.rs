@@ -4,8 +4,6 @@
 //! libc's sequence for a given seed; the test below pins reference vectors
 //! captured from the real libc rand() (glibc 2.36, x86-64).
 
-use crate::game::GAME_STATE;
-
 // glibc random_r.c: TYPE_3 has degree 31, separation 3.
 const DEG: usize = 31;
 const SEP: usize = 3;
@@ -28,7 +26,7 @@ impl GlibcRand {
         r
     }
 
-    fn srand(&mut self, seed: u32) {
+    pub(crate) fn srand(&mut self, seed: u32) {
         // state[0] = seed == 0 ? 1 : seed, reinterpreted as int32 with C's
         // wrapping unsigned->signed semantics (from_ne_bytes is bit-exact).
         let mut word: i32 = if seed == 0 {
@@ -64,7 +62,7 @@ impl GlibcRand {
         }
     }
 
-    fn rand(&mut self) -> i32 {
+    pub(crate) fn rand(&mut self) -> i32 {
         self.state[self.f] = self.state[self.f].wrapping_add(self.state[self.r]);
         let result = (self.state[self.f] >> 1) & 0x7fffffff;
         self.f += 1;
@@ -77,24 +75,6 @@ impl GlibcRand {
         }
         result
     }
-}
-
-/// libc srand(): seed the generator. Main thread only (all game code runs there).
-pub(crate) fn srand(seed: u32) {
-    GAME_STATE
-        .rng
-        .lock()
-        .expect("GAME_STATE.rng lock poisoned")
-        .srand(seed);
-}
-
-/// libc rand(): next pseudo-random value in [0, 2^31).
-pub(crate) fn rand() -> i32 {
-    GAME_STATE
-        .rng
-        .lock()
-        .expect("GAME_STATE.rng lock poisoned")
-        .rand()
 }
 
 #[cfg(test)]
@@ -156,10 +136,13 @@ mod tests {
 
     #[test]
     fn matches_libc_rand() {
+        // The generator lives in Game now (game.rs); the vectors are
+        // unchanged, only the call site moved off the free fns.
+        let mut rng = super::GlibcRand::new();
         for (seed, expected) in VECTORS {
-            super::srand(*seed);
+            rng.srand(*seed);
             for want in expected {
-                assert_eq!(&super::rand(), want, "seed {seed}");
+                assert_eq!(rng.rand(), *want, "seed {seed}");
             }
         }
     }

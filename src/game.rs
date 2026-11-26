@@ -126,6 +126,25 @@ pub(crate) struct Miner {
     pub(crate) jump: i32,
 }
 
+/// The owned world (plans/OWNED-GAME-STATE.md). Phases move one kind of
+/// field in at a time; until Phase 6 the rest of the shared state still
+/// lives in GAME_STATE below, so a Game and GAME_STATE coexist and each
+/// phase is still a correct program on its own.
+pub(crate) struct Game {
+    pub(crate) rng: GlibcRand,
+}
+
+impl Game {
+    pub(crate) fn new(seed: u32) -> Self {
+        // GlibcRand::new() seeds itself to 1 (glibc's rand-before-srand
+        // rule); reseed exactly as the old seed_rng did, so a given seed
+        // lands the generator in the same state as before.
+        let mut rng = GlibcRand::new();
+        rng.srand(seed);
+        Self { rng }
+    }
+}
+
 // Game state structure (private)
 pub(crate) struct GameState {
     pub(crate) miner: Mutex<Miner>,
@@ -158,8 +177,6 @@ pub(crate) struct GameState {
     // Less frequent, needs interior mutability, mutex-protected fields (more expensive)
     pub(crate) score_clock: Mutex<ClockTime>,
     pub(crate) timer: Mutex<Timer>,
-    // The libc rand()/srand() generator (was the RNG thread-local in rng.rs)
-    pub(crate) rng: Mutex<GlibcRand>,
 }
 
 /// The status-bar clock — C's `gameScoreClock[3]` (minutes, hours, am/pm)
@@ -233,7 +250,6 @@ pub(crate) static GAME_STATE: LazyLock<GameState> = LazyLock::new(|| GameState {
     score_items: AtomicU8::new(0),
     score_clock: Mutex::new(ClockTime::default()), // 7:00 AM
     timer: Mutex::new(Timer::default()),
-    rng: Mutex::new(GlibcRand::new()),
 });
 
 // Typed accessors over the mode byte — the end of C's `gameMode = GM_MARIA`
