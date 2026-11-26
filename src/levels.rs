@@ -1,9 +1,8 @@
 use crate::common::WIDTH;
-use crate::game::{Direction, GAME_STATE};
+use crate::game::Direction;
 use crate::game_main::system_border;
 use crate::video::{video_draw_tile, video_pixel_fill, video_text_width, video_write};
 use std::cell::RefCell;
-use std::sync::atomic::Ordering;
 
 const LEVEL_W: usize = 32;
 const LEVEL_HEIGHT: usize = 16;
@@ -4980,12 +4979,8 @@ pub(crate) fn level_set_border() {
     });
 }
 
-fn game_level() -> usize {
-    usize::try_from(GAME_STATE.level.load(Ordering::Relaxed)).expect("level 0..59")
-}
-
-pub(crate) fn level_dir(dir: Direction) -> i32 {
-    LEVEL_DATA[game_level()].map[dir as usize]
+pub(crate) fn level_dir(level: i32, dir: Direction) -> i32 {
+    LEVEL_DATA[usize::try_from(level).expect("level 0..59")].map[dir as usize]
 }
 
 pub(crate) fn level_item_count() -> i32 {
@@ -5023,14 +5018,14 @@ fn do_item(tile: &mut Tile) {
     tile.ink[2] = ((tile.ink[2] - 2) & 3) + 3;
 }
 
-fn do_flash(tile: &mut Tile) {
-    tile.paper[2] = tile.paper[usize::from(GAME_STATE.flash.load(Ordering::Relaxed))];
-    tile.ink[2] = tile.ink[usize::from(GAME_STATE.flash.load(Ordering::Relaxed))];
+fn do_flash(tile: &mut Tile, flash: bool) {
+    tile.paper[2] = tile.paper[usize::from(flash)];
+    tile.ink[2] = tile.ink[usize::from(flash)];
 }
 
-pub(crate) fn level_erase_item(tile: i32) {
+pub(crate) fn level_erase_item(level: i32, tile: i32) {
     let tile = usize::try_from(tile).expect("item tile is non-negative");
-    let level = game_level();
+    let level = usize::try_from(level).expect("level 0..59");
     LEVELS_FX.with(|fx| {
         let mut fx = fx.borrow_mut();
         fx.active[level].data[tile] = 0;
@@ -5109,7 +5104,7 @@ pub(crate) fn level_ticker() {
 }
 
 // game.c
-pub(crate) fn level_drawer() {
+pub(crate) fn level_drawer(flash: bool) {
     LEVELS_FX.with(|fx| {
         let tiles = &mut fx.borrow_mut().tile;
         for (cell, t) in tiles.iter_mut().enumerate() {
@@ -5120,7 +5115,7 @@ pub(crate) fn level_drawer() {
                     do_tile(cell, t);
                 }
                 DrawMode::Flash => {
-                    do_flash(t);
+                    do_flash(t, flash);
                     do_tile(cell, t);
                 }
             }
@@ -5129,8 +5124,8 @@ pub(crate) fn level_drawer() {
 }
 
 // c"" literals forbid the interior nul bytes these control strings carry
-pub(crate) fn level_init() {
-    let level_idx = game_level();
+pub(crate) fn level_init(level: i32) {
+    let level_idx = usize::try_from(level).expect("level 0..59");
 
     LEVELS_FX.with(|fx| {
         let mut fx = fx.borrow_mut();

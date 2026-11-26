@@ -1,14 +1,13 @@
 // Port of rope.c — the rope swing physics and rendering.
 use crate::common::WIDTH;
 use crate::game::{
-    COLDSTORE, Direction, Facing, GAME_STATE, Miner, ONTHEROOF, QUIRKAFLEEG, SWIMMINGPOOL, THEBEACH,
+    COLDSTORE, Direction, Facing, Game, Miner, ONTHEROOF, QUIRKAFLEEG, SWIMMINGPOOL, THEBEACH,
 };
 use crate::levels::level_dir;
 use crate::video::{
     VIDEO_PIXEL, buf_index, video_draw_rope_seg, video_draw_rope_seg_inner, video_pixel_has_willy,
 };
 use std::cell::RefCell;
-use std::sync::atomic::Ordering;
 
 const ROPE_SEGS: i32 = 33;
 
@@ -194,9 +193,9 @@ pub(crate) fn rope_tick() {
 
 /// Draw the rope if the current room has one (called from the game drawer,
 /// which holds the one miner lock).
-pub(crate) fn rope_draw(miner: &mut Miner) {
+pub(crate) fn rope_draw(game: &mut Game, miner: &mut Miner) {
     if ROPE.with(|s| s.borrow().active) {
-        do_rope_drawer(miner);
+        do_rope_drawer(game, miner);
     }
 }
 
@@ -204,7 +203,7 @@ pub(crate) fn rope_draw(miner: &mut Miner) {
 // Internal implementation
 // ----------------------------------------------------------------------------
 
-fn do_rope_drawer(miner: &mut Miner) {
+fn do_rope_drawer(game: &mut Game, miner: &mut Miner) {
     ROPE.with(|state| {
         let mut rope = state.borrow_mut();
         let data_idx = usize::try_from(rope.pos).expect("rope pos >= 0");
@@ -229,14 +228,14 @@ fn do_rope_drawer(miner: &mut Miner) {
             let pos = y * WIDTH + x;
 
             // Check for Willy collision
-            let willy_rope_zero = GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) == 0;
+            let willy_rope_zero = game.miner_willy_rope == 0;
             if willy_rope_zero && video_pixel_has_willy(&pixels[buf_index(pos)]) {
-                GAME_STATE.miner_willy_rope.store(seg, Ordering::Relaxed);
+                game.miner_willy_rope = seg;
                 rope.hold = true;
             }
 
             // Handle Willy position if holding rope
-            let willy_on_rope = GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) == seg;
+            let willy_on_rope = game.miner_willy_rope == seg;
             if willy_on_rope && rope.hold {
                 let willy_x = x & 248;
                 let willy_y = y - 8;
@@ -260,8 +259,8 @@ fn do_rope_drawer(miner: &mut Miner) {
         }
 
         // Handle negative minerWillyRope
-        if GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) < 0 {
-            GAME_STATE.miner_willy_rope.fetch_add(1, Ordering::Relaxed);
+        if game.miner_willy_rope < 0 {
+            game.miner_willy_rope += 1;
             rope.hold = false;
             return;
         }
@@ -273,20 +272,18 @@ fn do_rope_drawer(miner: &mut Miner) {
                 let dir = rope.dir;
                 // C: ROPE_MOVE[dir ^ willy_dir] with willy_dir = D_LEFT as 0/1.
                 let willy_left = miner.dir == Facing::Left;
-                let current_rope = GAME_STATE.miner_willy_rope.load(Ordering::Relaxed);
+                let current_rope = game.miner_willy_rope;
                 let seg = current_rope + dir.step_sign(willy_left);
 
-                let level_dir = level_dir(Direction::Above);
+                let level_dir = level_dir(game.level, Direction::Above);
                 let adjusted_seg = if level_dir == 0 && seg < 15 { 15 } else { seg };
 
                 if adjusted_seg < ROPE_SEGS {
-                    GAME_STATE
-                        .miner_willy_rope
-                        .store(adjusted_seg, Ordering::Relaxed);
+                    game.miner_willy_rope = adjusted_seg;
                     return;
                 }
 
-                GAME_STATE.miner_willy_rope.store(-16, Ordering::Relaxed);
+                game.miner_willy_rope = -16;
                 miner.y &= 124;
                 miner.air = 0;
             }
@@ -312,8 +309,7 @@ fn do_rope_ticker() {
     });
 }
 
-pub(crate) fn rope_init() {
-    let level = GAME_STATE.level.load(Ordering::Relaxed);
+pub(crate) fn rope_init(level: i32) {
     let (x, ink) = match level {
         QUIRKAFLEEG => (16, 6),
         ONTHEROOF => (16, 4),

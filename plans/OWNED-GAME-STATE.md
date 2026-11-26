@@ -1,6 +1,6 @@
 # PLAN: replace the GAME_STATE static with an owned `Game`
 
-> **PHASES 1-3 COMPLETE - in progress.** The post-Phase-1 checkpoint is resolved: continue with Phases 2-6 (decision recorded 2026-11-26 in *Checkpoint after Phase 1* below and in plans/TARGET-ARCHITECTURE.md roadmap step 1). Commit list in *Status* at the bottom.
+> **PHASES 1-4 COMPLETE - in progress.** The post-Phase-1 checkpoint is resolved: continue with Phases 2-6 (decision recorded 2026-11-26 in *Checkpoint after Phase 1* below and in plans/TARGET-ARCHITECTURE.md roadmap step 1). Commit list in *Status* at the bottom.
 
 Task: replace `static GAME_STATE: LazyLock<GameState>` (game.rs:222), a
 process-global of 17 atomics and 4 mutexes, with a plain
@@ -821,7 +821,7 @@ stands. It also missed that 802's `mode` writes are read by 824's path
 (`robots_init`, robots.rs:1388); that is now in *Why*, and its
 conclusion (harmless) stands.
 
-## Status: PHASES 1-3 COMPLETE (Phases 4-6 next)
+## Status: PHASES 1-4 COMPLETE (Phases 5-6 next)
 
 Gates green after each commit (`cargo fmt --check`, `cargo clippy
 --all-targets --locked -- -D warnings`, `cargo test --locked`,
@@ -860,6 +860,28 @@ Gates green after each commit (`cargo fmt --check`, `cargo clippy
   title.rs, loader.rs, die.rs, gameover.rs handlers); the rest stay
   game-less per the unused_variables stop signal. game.rs's
   `let game = &*GAME_STATE` locals renamed to `state`.
+- `d6ad51b` P4a: move the scalar game-flow fields into `Game` as plain
+  fields (same widths): level, mode, lives, item_count, cheat_enabled,
+  music, paused, pause_anim (u8), inactivity_timer, frame, flash,
+  score_items (u8). `Game::new` reproduces the old initializer field
+  for field (lives 7, music true, mode Normal). `GameMode::from_u8`
+  and the `mode()`/`set_mode()` accessors die with the mode byte (unit
+  tests 68 -> 66). RMW sites translated literally (fetch_* returned
+  the old value): pause_anim/inactivity/clock-tick reads-old-then-
+  increments, item_count `-= 1; if == 0`, flash `^=`. Leaves take
+  narrow params (level_dir(level, dir), level_init(level),
+  level_erase_item(level, tile), level_drawer(flash), robots_init
+  takes &Game, rope_init(level), miner_save(level, miner),
+  miner_init(level)); `game_level()` deleted. Replay `set` directives
+  are direct writes on replay's own `Game`.
+- `41d4504` P4b: clocks into `Game` — clock_ticks: i32,
+  score_clock: ClockTime, timer: Timer (Mutex wrappers dropped).
+  robots_ticker takes clock_ticks: i32 (one load per tick, as
+  before); do_draw_clock takes &Game. The intentional
+  fire-on-257th-call clock off-by-one is preserved with its comment.
+- `3072402` P4c: miner_willy_rope and miner_attr_split into `Game` as
+  i32 (init 0 and 6). GAME_STATE is now just Mutex<Miner>.
+  rope_draw/do_rope_drawer take &mut Game.
 
 Phase 2 review (reviewer-p2 subagent, reviewer.toml profile): verdict
 ACCEPT, no critical findings, no warnings. It verified seeding
@@ -872,6 +894,17 @@ stay game-less, and that the rng.rs/dispatch.rs test rewrites are
 equivalent. Nothing applied except its wording fix to the Phase 2
 bullet above. Its one coverage note: the Attempt::Second re-roll in
 codes.rs is golden-uncovered (recorded in the commit message).
+
+Phase 4 review (reviewer-p4 subagent, reviewer.toml profile): verdict
+ACCEPT-WITH-CHANGES, zero behavioural defects. It verified all 9 RMW
+translations preserve the old-value semantics against the C original,
+both u8 overflow bounds (pause_anim wraps at 80; score_items bounded
+by the game-wide item total, 82 < 255), Game::new vs the old
+initializer field by field, GameMode PartialOrd order, the narrow
+leaf params in levels.rs, robots_ticker's one-load-per-tick, replay
+set-directive placement, and that no read moved across a write in the
+frame. Applied its one finding: an em-dash in the new Game::new
+comment (fixed in the 4a commit via rebase).
 
 Phase 3 review (reviewer-p3 subagent, reviewer.toml profile): verdict
 ACCEPT-WITH-CHANGES, no behavioural defect. It verified the timing

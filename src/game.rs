@@ -21,7 +21,7 @@ use crate::robots::{robots_draw_cheat, robots_drawer, robots_flush, robots_init,
 use crate::rope::rope_init;
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
+
 use std::sync::{LazyLock, Mutex};
 
 // Public constants (from state.h)
@@ -64,21 +64,8 @@ pub(crate) enum GameMode {
     Toilet,
 }
 
-impl GameMode {
-    fn from_u8(v: u8) -> GameMode {
-        match v {
-            0 => GameMode::Normal,
-            1 => GameMode::Maria,
-            2 => GameMode::Running,
-            3 => GameMode::Toilet,
-            // set_mode is the only writer, and the replay script's
-            // `set mode` accepts only the four names, so anything else means
-            // someone bypassed the accessor. Fail loudly rather than run the
-            // game on a silently wrong mode.
-            _ => unreachable!("GAME_STATE.mode stores GameMode discriminants only"),
-        }
-    }
-}
+// GameMode is now a plain field on Game (Phase 4a); the u8 encoding and its
+// from_u8 guard went with the atomic.
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Direction {
@@ -131,6 +118,27 @@ pub(crate) struct Miner {
 pub(crate) struct Game {
     pub(crate) rng: GlibcRand,
     pub(crate) dispatch: Dispatch,
+    // Scalar game flow (Phase 4a): plain types, same widths as the old
+    // atomics; initial values reproduce the old GAME_STATE initializer.
+    pub(crate) level: i32,
+    pub(crate) mode: GameMode,
+    pub(crate) lives: i32,
+    pub(crate) item_count: i32,
+    pub(crate) cheat_enabled: bool,
+    pub(crate) music: bool,
+    pub(crate) paused: bool,
+    pub(crate) pause_anim: u8,
+    pub(crate) inactivity_timer: i32,
+    pub(crate) frame: bool,
+    pub(crate) flash: bool,
+    pub(crate) score_items: u8,
+    // Clocks (Phase 4b): plain values now, the Mutex wrappers are gone.
+    pub(crate) clock_ticks: i32,
+    pub(crate) score_clock: ClockTime,
+    pub(crate) timer: Timer,
+    // Willy-adjacent (Phase 4c).
+    pub(crate) miner_willy_rope: i32,
+    pub(crate) miner_attr_split: i32,
 }
 
 impl Game {
@@ -144,42 +152,32 @@ impl Game {
             rng,
             // The boot queue: the queued loader enter is what starts the game.
             dispatch: Dispatch::new(),
+            level: 0,
+            mode: GameMode::Normal,
+            lives: 7,
+            item_count: 0,
+            cheat_enabled: false,
+            // C: `int gameMusic = MUS_PLAY;` (music on by default).
+            music: true,
+            paused: false,
+            pause_anim: 0,
+            inactivity_timer: 0,
+            frame: false,
+            flash: false,
+            score_items: 0,
+            clock_ticks: 0,
+            score_clock: ClockTime::default(), // 7:00 AM
+            timer: Timer::default(),
+            miner_willy_rope: 0,
+            miner_attr_split: 6,
         }
     }
 }
 
-// Game state structure (private)
+// Game state structure (private). Phases 4a-4c moved everything but the
+// miner into Game; only the miner lock remains here until Phase 5.
 pub(crate) struct GameState {
     pub(crate) miner: Mutex<Miner>,
-
-    // Frequently accessed, thread-safe, atomic fields (cheap access)
-    pub(crate) cheat_enabled: AtomicBool,
-    pub(crate) clock_ticks: AtomicI32,
-    pub(crate) frame: AtomicBool,
-    // The loader/title flash flag (was the VIDEO_FLASH thread-local)
-    pub(crate) flash: AtomicBool,
-    // Paused state, split from C's triple-duty `gamePaused` int: the flag,
-    // plus the pause-screen attract animation counter, which advances one
-    // per paused frame and wraps at PAUSE_ANIM_WRAP.
-    pub(crate) paused: AtomicBool,
-    pub(crate) pause_anim: AtomicU8,
-    pub(crate) inactivity_timer: AtomicI32,
-    pub(crate) item_count: AtomicI32,
-    pub(crate) level: AtomicI32,
-    pub(crate) lives: AtomicI32,
-    // Sole owner (no longer synced to/from a C global); read directly by
-    // miner.rs via GAME_STATE.
-    pub(crate) miner_attr_split: AtomicI32,
-    pub(crate) miner_willy_rope: AtomicI32,
-    // GameMode discriminant, written only by set_mode; the field is private
-    // to force the typed accessors (mode()/set_mode()) on every user.
-    mode: AtomicU8,
-    pub(crate) music: AtomicBool,
-    pub(crate) score_items: AtomicU8,
-
-    // Less frequent, needs interior mutability, mutex-protected fields (more expensive)
-    pub(crate) score_clock: Mutex<ClockTime>,
-    pub(crate) timer: Mutex<Timer>,
 }
 
 /// The status-bar clock — C's `gameScoreClock[3]` (minutes, hours, am/pm)
@@ -234,39 +232,8 @@ const LEVEL_BORDER: [i32; 60] = [
 ];
 
 pub(crate) static GAME_STATE: LazyLock<GameState> = LazyLock::new(|| GameState {
-    cheat_enabled: AtomicBool::new(false),
-    clock_ticks: AtomicI32::new(0),
-    frame: AtomicBool::new(false),
-    flash: AtomicBool::new(false),
-    paused: AtomicBool::new(false),
-    pause_anim: AtomicU8::new(0),
-    inactivity_timer: AtomicI32::new(0),
-    item_count: AtomicI32::new(0),
-    level: AtomicI32::new(0),
-    lives: AtomicI32::new(7),
     miner: Mutex::new(Miner::default()),
-    miner_attr_split: AtomicI32::new(6),
-    miner_willy_rope: AtomicI32::new(0),
-    mode: AtomicU8::new(GameMode::Normal as u8),
-    // C: `int gameMusic = MUS_PLAY;` — music on by default.
-    music: AtomicBool::new(true),
-    score_items: AtomicU8::new(0),
-    score_clock: Mutex::new(ClockTime::default()), // 7:00 AM
-    timer: Mutex::new(Timer::default()),
 });
-
-// Typed accessors over the mode byte — the end of C's `gameMode = GM_MARIA`
-// and `gameMode < GM_RUNNING` integer handling. Same Relaxed atomic as
-// before; only the API is typed.
-impl GameState {
-    pub(crate) fn mode(&self) -> GameMode {
-        GameMode::from_u8(self.mode.load(Ordering::Relaxed))
-    }
-
-    pub(crate) fn set_mode(&self, m: GameMode) {
-        self.mode.store(m as u8, Ordering::Relaxed);
-    }
-}
 
 // Game functions
 //
@@ -274,38 +241,32 @@ impl GameState {
 // then moves the phase to Play (or PausedDrawOnce when paused). Takes the
 // miner explicitly — callers hold the one miner lock for the whole call.
 pub(crate) fn game_init_room(game: &mut Game, miner: &mut Miner) {
-    level_init();
-    robots_init();
-    rope_init();
+    level_init(game.level);
+    robots_init(game);
+    rope_init(game.level);
 
-    let state = &*GAME_STATE;
-    let current_level = state.level.load(Ordering::Relaxed);
+    let current_level = game.level;
 
     // system_border(levelBorder[gameLevel])
     let border_value = LEVEL_BORDER[usize::try_from(current_level).expect("level 0..59")];
     system_border(u8::try_from(border_value).expect("border palette index"));
 
-    miner_save(miner);
+    miner_save(game.level, miner);
 
-    // Write to GAME_STATE
-    state.miner_attr_split.store(6, Ordering::Relaxed);
-    if state.level.load(Ordering::Relaxed) == SWIMMINGPOOL {
-        state.miner_attr_split.store(5, Ordering::Relaxed); // willy goes blue when underwater
+    game.miner_attr_split = 6;
+    if game.level == SWIMMINGPOOL {
+        game.miner_attr_split = 5; // willy goes blue when underwater
     }
 
     // Timer
-    timer_set(
-        &mut state.timer.lock().expect("GAME_STATE.timer lock poisoned"),
-        12,
-        TICKRATE,
-    );
-    state.frame.store(true, Ordering::Relaxed);
-    state.inactivity_timer.store(0, Ordering::Relaxed);
-    state.miner_willy_rope.store(0, Ordering::Relaxed);
+    timer_set(&mut game.timer, 12, TICKRATE);
+    game.frame = true;
+    game.inactivity_timer = 0;
+    game.miner_willy_rope = 0;
 
     // Phase: PausedDrawOnce when paused (the drawer runs once, then clears),
     // Play otherwise.
-    if state.paused.load(Ordering::Relaxed) {
+    if game.paused {
         game.dispatch
             .set_screen(Screen::Game(GamePhase::PausedDrawOnce));
     } else {
@@ -318,19 +279,17 @@ pub(crate) fn game_init_room(game: &mut Game, miner: &mut Miner) {
 const PAUSE_ANIM_WRAP: u8 = 16 * 5;
 
 pub(crate) fn game_pause(game: &mut Game, paused: bool) {
-    let state = &*GAME_STATE;
-
-    if state.paused.load(Ordering::Relaxed) == paused || state.mode() >= GameMode::Running {
+    if game.paused == paused || game.mode >= GameMode::Running {
         return;
     }
 
-    state.paused.store(paused, Ordering::Relaxed);
+    game.paused = paused;
     // The anim counter mirrors the old single int: 1 when pausing, cleared
     // on unpause (only the Pause-phase ticker advances it).
-    state.pause_anim.store(u8::from(paused), Ordering::Relaxed);
+    game.pause_anim = u8::from(paused);
 
-    if state.paused.load(Ordering::Relaxed) {
-        if state.cheat_enabled.load(Ordering::Relaxed) {
+    if game.paused {
+        if game.cheat_enabled {
             game.dispatch
                 .set_screen(Screen::Game(GamePhase::PauseCheat));
         } else {
@@ -339,18 +298,18 @@ pub(crate) fn game_pause(game: &mut Game, paused: bool) {
         audio_play(false);
     } else {
         game.dispatch.set_screen(Screen::Game(GamePhase::Play));
-        audio_play(state.music.load(Ordering::Relaxed));
+        audio_play(game.music);
 
-        state.inactivity_timer.store(0, Ordering::Relaxed);
+        game.inactivity_timer = 0;
         // Original: `if (cheatEnabled == 0)`. Redraw the status band on unpause
         // when NOT cheating — do_pause_drawer's video_cycle_colours has been
         // cycling the ink of every pixel in the buffer, and the level playfield
         // recovers because it's repainted every frame, but the status/lives band
         // is only painted here. Without this redraw it keeps the last cycled
         // colour. (The condition was inverted, so it never fired in normal play.)
-        if !state.cheat_enabled.load(Ordering::Relaxed) {
-            game_draw_status();
-            let level = state.level.load(Ordering::Relaxed);
+        if !game.cheat_enabled {
+            game_draw_status(game);
+            let level = game.level;
             let border_value = LEVEL_BORDER[usize::try_from(level).expect("level 0..59")];
             system_border(u8::try_from(border_value).expect("border palette index"));
         }
@@ -358,21 +317,19 @@ pub(crate) fn game_pause(game: &mut Game, paused: bool) {
 }
 
 pub(crate) fn do_game_responder(game: &mut Game, key: Key) {
-    let state = &*GAME_STATE;
-
-    state.inactivity_timer.store(0, Ordering::Relaxed);
+    game.inactivity_timer = 0;
 
     match key {
-        Key::Pause => game_pause(game, !state.paused.load(Ordering::Relaxed)),
+        Key::Pause => game_pause(game, !game.paused),
         Key::Mute => {
-            let new_music = !state.music.load(Ordering::Relaxed);
-            state.music.store(new_music, Ordering::Relaxed);
+            let new_music = !game.music;
+            game.music = new_music;
             audio_play(new_music);
         }
         Key::Escape => game
             .dispatch
             .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init))),
-        _ => match cheat_handler() {
+        _ => match cheat_handler(game) {
             CheatHandler::LevelSelect => cheat_level_select(game),
             CheatHandler::CodeEntry => cheat_code_entry(game, key),
         },
@@ -382,32 +339,32 @@ pub(crate) fn do_game_responder(game: &mut Game, key: Key) {
 pub(crate) fn do_game_drawer(game: &mut Game) {
     let state = &*GAME_STATE;
 
-    if !state.frame.load(Ordering::Relaxed) {
+    if !game.frame {
         return;
     }
 
     // Matches the C original's DoGameDrawer order: level and robots (including
     // the flushing toilet) are drawn in GM_TOILET mode; only miner/rope/clock
     // are skipped, so Willy visibly disappears into the toilet during the flush.
-    level_drawer();
+    level_drawer(game.flash);
     robots_drawer();
 
-    if state.music.load(Ordering::Relaxed) {
-        game_draw_lives();
+    if game.music {
+        game_draw_lives(game);
     }
 
-    if state.mode() == GameMode::Toilet {
+    if game.mode == GameMode::Toilet {
         return;
     }
 
     // One miner lock for the miner and rope draw passes.
     let mut miner = state.miner.lock().expect("GAME_STATE.miner lock poisoned");
     miner_drawer(game, &miner);
-    rope::rope_draw(&mut miner);
+    rope::rope_draw(game, &mut miner);
     drop(miner);
 
     if CLOCK_REDRAW.with(Cell::get) {
-        do_draw_clock();
+        do_draw_clock(game);
     }
 }
 
@@ -421,18 +378,13 @@ const CLOCK_MINUTE_TENS_SLOT: usize = 13;
 const CLOCK_MINUTE_ONES_SLOT: usize = 16;
 const CLOCK_AM_PM_SLOT: usize = 19;
 
-pub(crate) fn do_draw_clock() {
-    let state = &*GAME_STATE;
-
+pub(crate) fn do_draw_clock(game: &Game) {
     let mut text: Vec<u8> = vec![
         0x1, 0x0, 0x2, 0x7, b' ', 0x2, 0x6, b' ', 0x2, 0x5, b':', 0x2, 0x4, b' ', 0x2, 0x3, b' ',
         0x2, 0x2, b' ', 0x2, 0x1, b'm', 0,
     ];
 
-    let score_clock = *state
-        .score_clock
-        .lock()
-        .expect("GAME_STATE.score_clock lock poisoned");
+    let score_clock = game.score_clock;
 
     text[CLOCK_AM_PM_SLOT] = if score_clock.pm { b'p' } else { b'a' };
     text[CLOCK_MINUTE_ONES_SLOT] = (score_clock.minute % 10) + b'0';
@@ -450,73 +402,65 @@ pub(crate) fn do_draw_clock() {
     CLOCK_REDRAW.with(|c| c.set(false));
 }
 
-pub(crate) fn do_pause_ticker() {
-    let state = &*GAME_STATE;
-
-    let old_anim = state.pause_anim.fetch_add(1, Ordering::Relaxed);
+pub(crate) fn do_pause_ticker(game: &mut Game) {
+    // Plain RMW: read the old value, increment, compare the old (atomic
+    // fetch_add returned the pre-increment value too).
+    let old_anim = game.pause_anim;
+    game.pause_anim += 1;
     if old_anim == PAUSE_ANIM_WRAP {
-        state.pause_anim.store(1, Ordering::Relaxed);
+        game.pause_anim = 1;
     }
 }
 
-pub(crate) fn do_pause_drawer() {
-    let state = &*GAME_STATE;
-
-    if state.pause_anim.load(Ordering::Relaxed) == PAUSE_ANIM_WRAP {
+pub(crate) fn do_pause_drawer(game: &mut Game) {
+    if game.pause_anim == PAUSE_ANIM_WRAP {
         level_set_border();
         video_cycle_colours();
     }
 }
 
-pub(crate) fn game_game_reset() {
-    let state = &*GAME_STATE;
-
+pub(crate) fn game_game_reset(game: &mut Game) {
     // gameScoreItems = 0
-    state.score_items.store(0, Ordering::Relaxed);
+    game.score_items = 0;
 
     // gameScoreClock[0] = 0; gameScoreClock[1] = 7; gameScoreClock[2] = 0
-    *state
-        .score_clock
-        .lock()
-        .expect("GAME_STATE.score_clock lock poisoned") = ClockTime::default();
+    game.score_clock = ClockTime::default();
 
     // DoClockUpdate = do_draw_clock
     CLOCK_REDRAW.with(|c| c.set(true));
 
     // gameClockTicks = 0
-    state.clock_ticks.store(0, Ordering::Relaxed);
+    game.clock_ticks = 0;
 
     // gamePaused = 0 (both halves of the old combined int, for exact
     // reset-state parity: the Pause phase's sole entry re-seeds the
     // counter to 1 anyway)
-    state.paused.store(false, Ordering::Relaxed);
-    state.pause_anim.store(0, Ordering::Relaxed);
+    game.paused = false;
+    game.pause_anim = 0;
 
     // miner_set_seq(0, 20)
     miner_set_seq(0, 20);
 
     // gameLives = 7
-    state.lives.store(7, Ordering::Relaxed);
+    game.lives = 7;
 
     // audio_music(MUS_GAME, gameMusic)
-    let music = state.music.load(Ordering::Relaxed);
+    let music = game.music;
     audio_music(MusicScore::Game, music);
 }
 
 pub(crate) fn game_cheat_enabled(game: &mut Game) {
-    let state = &*GAME_STATE;
-
-    if state.paused.load(Ordering::Relaxed) {
+    if game.paused {
         // gameFrame = 1
-        state.frame.store(true, Ordering::Relaxed);
+        game.frame = true;
 
         // Pause with cheat: no ticker, no drawer.
         game.dispatch
             .set_screen(Screen::Game(GamePhase::PauseCheat));
 
         // game_draw_status(); system_border(levelBorder[gameLevel])
-        game_draw_status();
-        let level = state.level.load(Ordering::Relaxed);
+        game_draw_status(game);
+        let level = game.level;
         system_border(
             u8::try_from(LEVEL_BORDER[usize::try_from(level).expect("level 0..59")])
                 .expect("border palette index"),
@@ -524,17 +468,15 @@ pub(crate) fn game_cheat_enabled(game: &mut Game) {
     }
 
     // cheatEnabled = 1
-    state.cheat_enabled.store(true, Ordering::Relaxed);
+    game.cheat_enabled = true;
 
     // robots_draw_cheat()
     robots_draw_cheat();
 }
 
 pub(crate) fn game_change_level(game: &mut Game, dir: Direction, miner: &mut Miner) {
-    let state = &*GAME_STATE;
-
     // int level = level_dir(dir)
-    let level = level_dir(dir);
+    let level = level_dir(game.level, dir);
 
     // Special case for R_ABOVE from THEDRIVE or FIRSTLANDING
     if dir == Direction::Above
@@ -547,7 +489,7 @@ pub(crate) fn game_change_level(game: &mut Game, dir: Direction, miner: &mut Min
     }
 
     // gameLevel = level
-    state.level.store(level, Ordering::Relaxed);
+    game.level = level;
 
     // Update minerWilly based on direction
     match dir {
@@ -602,25 +544,23 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
     let state = &*GAME_STATE;
 
     // Inactivity check: pause after 5 minutes when music stopped
-    if !state.music.load(Ordering::Relaxed) {
-        let old = state.inactivity_timer.fetch_add(1, Ordering::Relaxed);
-        if old == 256 * 5 && state.mode() < GameMode::Running {
+    if !game.music {
+        let old = game.inactivity_timer;
+        game.inactivity_timer += 1;
+        if old == 256 * 5 && game.mode < GameMode::Running {
             game_pause(game, true);
             return;
         }
     }
 
     // Miner animation
-    if state.music.load(Ordering::Relaxed) {
+    if game.music {
         miner_inc_seq();
     }
 
     // Update game frame
-    let frame = {
-        let mut timer = state.timer.lock().expect("GAME_STATE.timer lock poisoned");
-        timer_update(&mut timer)
-    };
-    state.frame.store(frame != 0, Ordering::Relaxed);
+    let frame = timer_update(&mut game.timer);
+    game.frame = frame != 0;
     if frame == 0 {
         return;
     }
@@ -629,11 +569,12 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
     // down; nothing below re-locks it.
     level_ticker();
     let mut miner = state.miner.lock().expect("GAME_STATE.miner lock poisoned");
-    robots_ticker(&miner);
+    robots_ticker(game.clock_ticks, &miner);
 
     // GM_TOILET mode: return to title after timeout
-    if state.mode() == GameMode::Toilet {
-        let old_ticks = state.clock_ticks.fetch_add(1, Ordering::Relaxed);
+    if game.mode == GameMode::Toilet {
+        let old_ticks = game.clock_ticks;
+        game.clock_ticks += 1;
         if old_ticks == 256 {
             game.dispatch
                 .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
@@ -645,24 +586,24 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
     miner_ticker(game, &mut miner);
 
     // GM_RUNNING mode
-    if state.mode() == GameMode::Running {
+    if game.mode == GameMode::Running {
         miner.frame |= 1;
 
-        if miner.x == 224 && state.level.load(Ordering::Relaxed) == THEBATHROOM {
-            state.set_mode(GameMode::Toilet);
+        if miner.x == 224 && game.level == THEBATHROOM {
+            game.mode = GameMode::Toilet;
             robots_flush();
-            state.clock_ticks.store(0, Ordering::Relaxed);
+            game.clock_ticks = 0;
         }
         return;
     }
 
     // GM_MARIA mode: check for victory
-    if state.mode() == GameMode::Maria
-        && state.level.load(Ordering::Relaxed) == MASTERBEDROOM
+    if game.mode == GameMode::Maria
+        && game.level == MASTERBEDROOM
         && miner.air == 0
         && miner.x == 40
     {
-        state.set_mode(GameMode::Running);
+        game.mode = GameMode::Running;
     }
 
     // Tick rope
@@ -673,18 +614,19 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
     clock_ticker(game);
 }
 
-pub(crate) fn game_got_item(pan_x: i32) {
-    let state = &*GAME_STATE;
-
+pub(crate) fn game_got_item(game: &mut Game, pan_x: i32) {
     // gameScoreItems++
-    state.score_items.fetch_add(1, Ordering::Relaxed);
+    game.score_items += 1;
 
     // game_draw_status()
-    game_draw_status();
+    game_draw_status(game);
 
     // if (--itemCount == 0) { gameMode = GM_MARIA; }
-    if state.item_count.fetch_sub(1, Ordering::Relaxed) == 1 {
-        state.set_mode(GameMode::Maria);
+    // (atomic fetch_sub returned the pre-decrement value; `--itemCount == 0`
+    // compares after decrementing, exactly like this)
+    game.item_count -= 1;
+    if game.item_count == 0 {
+        game.mode = GameMode::Maria;
     }
 
     // C: audioPanX = minerWilly.x; Audio_Sfx(SFX_ITEM). pan_x is passed in
@@ -699,21 +641,19 @@ pub(crate) fn clock_ticker(game: &mut Game) {
     // 19 game hours = 6.75... actual hours (19 * 60 * 256 / 12 / 60 / 60)
     // there's a guy on YouTube that can do it in less than 20m
     //  (2m15s using cheat mode)
-    let state = &*GAME_STATE;
-    // fetch_add returns the pre-increment value, so `< 256` matches C's
+    // Plain RMW: read the old value first (the atomic fetch_add returned
+    // the pre-increment value), so `< 256` matches C's
     // `gameClockTicks++ < 256` exactly (a tick fires on the 257th call).
-    if state.clock_ticks.fetch_add(1, Ordering::Relaxed) < 256 {
+    let old = game.clock_ticks;
+    game.clock_ticks += 1;
+    if old < 256 {
         return;
     }
 
-    state.clock_ticks.store(0, Ordering::Relaxed);
+    game.clock_ticks = 0;
 
-    let mut clock = state
-        .score_clock
-        .lock()
-        .expect("GAME_STATE.score_clock lock poisoned");
-    let flipped_to_am = clock.tick_minute();
-    if flipped_to_am && state.mode() < GameMode::Maria {
+    let flipped_to_am = game.score_clock.tick_minute();
+    if flipped_to_am && game.mode < GameMode::Maria {
         game.dispatch
             .queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));
     }
@@ -721,9 +661,8 @@ pub(crate) fn clock_ticker(game: &mut Game) {
     CLOCK_REDRAW.with(|c| c.set(true));
 }
 
-pub(crate) fn game_draw_lives() {
-    let state = &*GAME_STATE;
-    let lives = usize::try_from(state.lives.load(Ordering::Relaxed)).expect("lives >= 0 at draw");
+pub(crate) fn game_draw_lives(game: &Game) {
+    let lives = usize::try_from(game.lives).expect("lives >= 0 at draw");
 
     for (l, &ink) in LIFE_INK.iter().enumerate().take(lives) {
         let pos = LIVES + l * 16;
@@ -737,9 +676,7 @@ pub(crate) fn game_draw_lives() {
     }
 }
 
-pub(crate) fn game_draw_status() {
-    let state = &*GAME_STATE;
-
+pub(crate) fn game_draw_status(game: &Game) {
     // video_pixel_paper_fill(128 * WIDTH, 64 * WIDTH, 0x0);
     video_pixel_paper_fill(128 * WIDTH, 64 * WIDTH, 0x0);
 
@@ -762,7 +699,7 @@ pub(crate) fn game_draw_status() {
     const ITEMS_TENS_SLOT: usize = 4;
     const ITEMS_ONES_SLOT: usize = 7;
 
-    let score_items = state.score_items.load(Ordering::Relaxed);
+    let score_items = game.score_items;
     let mut items_text: Vec<u8> = vec![0x1, 0x0, 0x2, 0x6, b' ', 0x2, 0x7, b' ', 0];
 
     items_text[ITEMS_ONES_SLOT] = (score_items % 10) + b'0';
@@ -777,16 +714,15 @@ pub(crate) fn game_draw_status() {
     );
 
     // do_draw_clock();
-    do_draw_clock();
+    do_draw_clock(game);
 
     // C: GameDrawLives();
-    game_draw_lives();
+    game_draw_lives(game);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::Ordering::Relaxed;
 
     #[test]
     fn facing_sprite_row_pins_the_c_packing() {
@@ -807,53 +743,32 @@ mod tests {
         assert!(GameMode::Running < GameMode::Toilet);
     }
 
-    // set_mode writes the discriminant; mode() reads it back typed.
-    #[test]
-    fn mode_accessors_round_trip_every_variant() {
-        for m in [
-            GameMode::Normal,
-            GameMode::Maria,
-            GameMode::Running,
-            GameMode::Toilet,
-        ] {
-            GAME_STATE.set_mode(m);
-            assert_eq!(GAME_STATE.mode(), m);
-        }
-        GAME_STATE.set_mode(GameMode::Normal);
-    }
-
-    // A foreign byte can only appear if some future code bypasses
-    // set_mode; the original C would silently play on the wrong mode.
-    #[test]
-    #[should_panic(expected = "discriminants only")]
-    fn mode_from_a_foreign_byte_panics() {
-        GameMode::from_u8(7);
-    }
-
     #[test]
     fn change_level_above_guard() {
+        // level now lives on the owned Game (world); the miner is still in
+        // GAME_STATE until Phase 5, so this test sets up both worlds.
         let state = &*GAME_STATE;
         let mut world = Game::new(0);
         let above = Direction::Above;
 
         // Set current room + Willy's x (tile kept consistent).
-        let setup = |level: i32, x: i32| {
-            state.level.store(level, Relaxed);
+        let setup = |world: &mut Game, level: i32, x: i32| {
+            world.level = level;
             let mut m = state.miner.lock().expect("GAME_STATE.miner lock poisoned");
             m.x = x;
             m.y = 104;
             m.tile = 13 * 32 + (x / 8);
             m.air = 0;
         };
-        let mut change = |dir: Direction| {
+        let change = |world: &mut Game, dir: Direction| {
             let mut m = state.miner.lock().expect("GAME_STATE.miner lock poisoned");
-            game_change_level(&mut world, dir, &mut m);
+            game_change_level(world, dir, &mut m);
         };
 
         // Guarded: entering The Drive from below with 22 < x < 32 is blocked.
-        setup(45, 25);
-        change(above);
-        assert_eq!(state.level.load(Relaxed), 45);
+        setup(&mut world, 45, 25);
+        change(&mut world, above);
+        assert_eq!(world.level, 45);
         assert_eq!(
             state
                 .miner
@@ -864,9 +779,9 @@ mod tests {
         );
 
         // Guarded: entering First Landing from below with x > 182 is blocked.
-        setup(22, 200);
-        change(above);
-        assert_eq!(state.level.load(Relaxed), 22);
+        setup(&mut world, 22, 200);
+        change(&mut world, above);
+        assert_eq!(world.level, 22);
         assert_eq!(
             state
                 .miner
@@ -877,9 +792,9 @@ mod tests {
         );
 
         // Boundaries are strict: x == 22 and x == 182 are NOT blocked.
-        setup(45, 22);
-        change(above);
-        assert_eq!(state.level.load(Relaxed), THEDRIVE); // 4
+        setup(&mut world, 45, 22);
+        change(&mut world, above);
+        assert_eq!(world.level, THEDRIVE); // 4
         assert_eq!(
             state
                 .miner
@@ -889,13 +804,13 @@ mod tests {
             104
         ); // Above branch repositions
 
-        setup(22, 182);
-        change(above);
-        assert_eq!(state.level.load(Relaxed), FIRSTLANDING); // 28
+        setup(&mut world, 22, 182);
+        change(&mut world, above);
+        assert_eq!(world.level, FIRSTLANDING); // 28
 
         // Unguarded plain Above transition: First Landing (28) -> Top Landing (34).
-        setup(28, 40);
-        change(above);
-        assert_eq!(state.level.load(Relaxed), 34);
+        setup(&mut world, 28, 40);
+        change(&mut world, above);
+        assert_eq!(world.level, 34);
     }
 }

@@ -229,9 +229,9 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
         for (f, op) in &script.sets {
             if *f == frame {
                 use crate::game::GAME_STATE;
-                use std::sync::atomic::Ordering::Relaxed;
+
                 match op {
-                    SetOp::ItemCount(v) => GAME_STATE.item_count.store(*v, Relaxed),
+                    SetOp::ItemCount(v) => game.item_count = *v,
                     SetOp::Level(v) => {
                         // Mimic entering the room from the left (game_change_level
                         // Right): Willy at the left edge, room re-inits next tick.
@@ -243,13 +243,13 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
                             miner.x = 0;
                             miner.tile &= !31;
                         }
-                        GAME_STATE.level.store(*v, Relaxed);
+                        game.level = *v;
                         // Direct phase write (not Pending): game_init_room must
                         // run at this frame's step 4, like the old TICKER write.
                         game.dispatch.set_screen(Screen::Game(GamePhase::Init));
                     }
-                    SetOp::Mode(m) => GAME_STATE.set_mode(*m),
-                    SetOp::Lives(v) => GAME_STATE.lives.store(*v, Relaxed),
+                    SetOp::Mode(m) => game.mode = *m,
+                    SetOp::Lives(v) => game.lives = *v,
                     SetOp::Miner(x, y) => {
                         let mut miner = GAME_STATE
                             .miner

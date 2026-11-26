@@ -3,13 +3,12 @@
 use crate::common::Key::{Enter, Escape, K1, K2, K3, K4};
 use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{Pending, Screen, TitlePhase};
-use crate::game::{GAME_STATE, Game};
+use crate::game::Game;
 use crate::game_main::{do_quit, system_border};
 use crate::rng::GlibcRand;
 
 use crate::video::{video_draw_robot, video_pixel_fill, video_write, video_write_large};
 use std::cell::RefCell;
-use std::sync::atomic::Ordering::Relaxed;
 
 thread_local! {
     static CODES_STATE: RefCell<CodesState> = const { RefCell::new(CodesState::new()) };
@@ -19,8 +18,8 @@ pub(crate) fn do_codes_responder(game: &mut Game, key: Key) {
     CODES_STATE.with(|c| c.borrow_mut().do_codes_responder(key, game));
 }
 
-pub(crate) fn do_codes_ticker() {
-    CODES_STATE.with(|c| c.borrow_mut().do_codes_ticker());
+pub(crate) fn do_codes_ticker(game: &mut Game) {
+    CODES_STATE.with(|c| c.borrow_mut().do_codes_ticker(game));
 }
 
 pub(crate) fn do_codes_drawer() {
@@ -116,8 +115,8 @@ impl CodesState {
         self.key = CodesKey::Idle;
     }
 
-    fn do_codes_ticker(&mut self) {
-        if GAME_STATE.flash.load(Relaxed) {
+    fn do_codes_ticker(&mut self, game: &Game) {
+        if game.flash {
             self.cell[CELL_PAPER_CTRL] = 0x02;
             self.cell[CELL_INK_CTRL] = 0x01;
         } else {

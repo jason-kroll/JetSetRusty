@@ -1,12 +1,11 @@
 use crate::audio::{MusicScore, audio_music, audio_music_playing};
 use crate::common::{HEIGHT, WIDTH};
 use crate::dispatch::{LoaderPhase, Pending, Screen, TitlePhase};
-use crate::game::{GAME_STATE, Game};
+use crate::game::Game;
 use crate::game_main::system_border;
 use crate::video::{video_pixel_paper_fill, video_text_width, video_write, video_write_large};
 
 use std::cell::RefCell;
-use std::sync::atomic::Ordering::Relaxed;
 
 // File-local loader state in one struct (private; thread-local).
 struct LoaderFx {
@@ -37,7 +36,7 @@ pub(crate) fn do_loader_ticker(game: &mut Game) {
     // Matches C's post-increment: transition when value was 256
     let ticks = LOADER_FX.with(|fx| {
         let mut fx = fx.borrow_mut();
-        if GAME_STATE.flash.load(Relaxed) {
+        if game.flash {
             fx.text[PAPER_ARG_SLOT] = 7;
             fx.text[INK_ARG_SLOT] = 2;
         } else {

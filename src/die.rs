@@ -5,7 +5,6 @@ use crate::game::{GAME_STATE, Game, LIVES};
 use crate::game_main::system_border;
 use crate::video::{video_draw_sprite, video_pixel_ink_fill, video_pixel_paper_fill};
 use std::cell::Cell;
-use std::sync::atomic::Ordering;
 
 use crate::miner::miner_restore;
 
@@ -31,15 +30,14 @@ pub(crate) fn die_ticker(game: &mut Game) {
         return;
     }
 
-    if GAME_STATE.lives.load(Ordering::Relaxed) < 0 {
+    if game.lives < 0 {
         game.dispatch
             .queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));
         return;
     }
 
     video_draw_sprite(
-        i32::try_from(LIVES).expect("LIVES fits i32")
-            + GAME_STATE.lives.load(Ordering::Relaxed) * 16,
+        i32::try_from(LIVES).expect("LIVES fits i32") + game.lives * 16,
         &DIE_BLANK,
         0x0,
         0x0,
@@ -56,7 +54,7 @@ pub(crate) fn die_ticker(game: &mut Game) {
 }
 
 pub(crate) fn die_init(game: &mut Game) {
-    GAME_STATE.lives.fetch_sub(1, Ordering::Relaxed);
+    game.lives -= 1;
     DIE_LEVEL.with(|c| c.set(15));
     system_border(0x0);
     video_pixel_paper_fill(0, 128 * WIDTH, 0x0);

@@ -152,7 +152,7 @@ pub(crate) fn run_ticker(game: &mut Game) {
     let screen = game.dispatch.screen;
     match screen {
         Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_ticker(game),
-        Screen::Codes => crate::codes::do_codes_ticker(),
+        Screen::Codes => crate::codes::do_codes_ticker(game),
         Screen::Title(TitlePhase::Init) => crate::title::do_title_init(game),
         Screen::Title(TitlePhase::Scroll) => crate::title::do_title_ticker(game),
         Screen::Game(GamePhase::Init) => {
@@ -163,7 +163,7 @@ pub(crate) fn run_ticker(game: &mut Game) {
             crate::game::game_init_room(game, &mut miner);
         }
         Screen::Game(GamePhase::Play) => crate::game::do_game_ticker(game),
-        Screen::Game(GamePhase::Pause) => crate::game::do_pause_ticker(),
+        Screen::Game(GamePhase::Pause) => crate::game::do_pause_ticker(game),
         Screen::Die(DiePhase::Init) => crate::die::die_init(game),
         Screen::Die(DiePhase::Anim) => crate::die::die_ticker(game),
         Screen::GameOver(GameOverPhase::Init) => crate::gameover::gameover_init(game),
@@ -183,7 +183,7 @@ pub(crate) fn run_drawer(game: &mut Game) {
         Screen::Codes => crate::codes::do_codes_drawer(),
         Screen::Title(_) => crate::title::do_title_drawer(),
         Screen::Game(GamePhase::Init | GamePhase::Play) => crate::game::do_game_drawer(game),
-        Screen::Game(GamePhase::Pause) => crate::game::do_pause_drawer(),
+        Screen::Game(GamePhase::Pause) => crate::game::do_pause_drawer(game),
         Screen::Game(GamePhase::PausedDrawOnce) => crate::game::do_draw_once(game),
         Screen::Die(_) => crate::die::die_drawer(),
         Screen::GameOver(_) => crate::gameover::gameover_drawer(),
@@ -246,10 +246,8 @@ mod tests {
         // do_game_drawer early-returns and this test isolates just the
         // once-gate (the real draw path is covered by the pause-level
         // golden scenario).
-        crate::game::GAME_STATE
-            .frame
-            .store(false, std::sync::atomic::Ordering::Relaxed);
         let mut game = Game::new(0);
+        game.frame = false;
         game.dispatch.screen = Screen::Game(GamePhase::PausedDrawOnce);
         game.dispatch.pending = None;
         run_drawer(&mut game);

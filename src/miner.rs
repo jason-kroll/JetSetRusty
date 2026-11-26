@@ -3,7 +3,7 @@
 //
 // This is a faithful, behaviour-preserving port. It now operates directly on
 // GAME_STATE.miner (the Rust-owned state) rather than a C-ABI global. The
-// minerWillyRope field lives in GAME_STATE.miner_willy_rope (atomic).
+// minerWillyRope field lives in Game (miner_willy_rope).
 // die.rs and cheat.rs read miner state through GAME_STATE (rope.rs reads
 // `miner_willy_rope`); the ticker/drawer paths receive the miner as a parameter.
 
@@ -21,7 +21,6 @@ use crate::levels::{TileType, level_erase_item, level_get_tile_ramp, level_get_t
 use crate::misc::{Timer, timer_set, timer_update};
 use crate::video::{video_draw_miner, video_draw_sprite};
 use std::cell::RefCell;
-use std::sync::atomic::Ordering;
 
 // Conveyor direction (game.h C_NONE/C_LEFT/C_RIGHT).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,15 +152,11 @@ pub(crate) fn miner_restore(miner: &mut Miner) {
     });
 }
 
-pub(crate) fn miner_save(miner: &Miner) {
+pub(crate) fn miner_save(level: i32, miner: &Miner) {
     MINER_FX.with(|fx| {
         let mut fx = fx.borrow_mut();
         fx.store = *miner;
-        fx.frame = if GAME_STATE.level.load(Ordering::Relaxed) == NIGHTMAREROOM {
-            8
-        } else {
-            0
-        };
+        fx.frame = if level == NIGHTMAREROOM { 8 } else { 0 };
     });
 }
 
@@ -337,7 +332,7 @@ fn move_left_right(game: &mut Game, miner: &mut Miner) {
         return;
     }
 
-    if GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) > 0 {
+    if game.miner_willy_rope > 0 {
         return;
     }
 
@@ -369,7 +364,7 @@ fn move_left_right(game: &mut Game, miner: &mut Miner) {
         miner.x += 8;
         miner.tile += 1;
         miner.frame = 0;
-    } else if GAME_STATE.mode() != GameMode::Running {
+    } else if game.mode != GameMode::Running {
         if miner.frame > 0 {
             miner.frame -= 1;
             return;
@@ -422,24 +417,24 @@ fn decide_movement(left: bool, right: bool, dir: Facing, moving: bool) -> (Facin
     }
 }
 
-fn update_dir(convey_dir: Conveyor, miner: &mut Miner) {
+fn update_dir(game: &mut Game, convey_dir: Conveyor, miner: &mut Miner) {
     // Upstream 69070b9: joystick left/right/fire feed the same inputs as the keys.
     let left = (system_is_key(Key::Left) || system_is_joy_left() || convey_dir == Conveyor::Left)
-        && GAME_STATE.mode() < GameMode::Running;
+        && game.mode < GameMode::Running;
     let right = system_is_key(Key::Right)
         || system_is_joy_right()
         || convey_dir == Conveyor::Right
-        || GAME_STATE.mode() == GameMode::Running;
+        || game.mode == GameMode::Running;
 
     let (dir, moving) = decide_movement(left, right, miner.dir, miner.moving);
     miner.dir = dir;
     miner.moving = moving;
 
-    if (system_is_key(Key::Jump) || system_is_joy_fire()) && GAME_STATE.mode() < GameMode::Running {
+    if (system_is_key(Key::Jump) || system_is_joy_fire()) && game.mode < GameMode::Running {
         miner.air = 1;
         miner.jump = 0;
-        if GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) > 0 {
-            GAME_STATE.miner_willy_rope.store(-16, Ordering::Relaxed);
+        if game.miner_willy_rope > 0 {
+            game.miner_willy_rope = -16;
             miner.y &= 120;
             miner.align = 4;
             miner.moving = true;
@@ -450,8 +445,8 @@ fn update_dir(convey_dir: Conveyor, miner: &mut Miner) {
 fn do_miner_ticker(game: &mut Game, miner: &mut Miner) {
     let convey_dir = Conveyor::None;
 
-    if GAME_STATE.miner_willy_rope.load(Ordering::Relaxed) > 0 {
-        update_dir(convey_dir, miner);
+    if game.miner_willy_rope > 0 {
+        update_dir(game, convey_dir, miner);
         return;
     }
 
@@ -522,7 +517,7 @@ fn do_miner_ticker(game: &mut Game, miner: &mut Miner) {
             }
             GroundOutcome::Land { convey_dir } => {
                 miner.air = 0;
-                update_dir(convey_dir, miner);
+                update_dir(game, convey_dir, miner);
                 move_left_right(game, miner);
                 return;
             }
@@ -579,7 +574,7 @@ pub(crate) fn miner_drawer(game: &mut Game, miner: &Miner) {
     if video_draw_miner(
         ((miner.y + offset) << 8) | miner.x,
         &MINER_SPRITE[row],
-        GAME_STATE.miner_attr_split.load(Ordering::Relaxed),
+        game.miner_attr_split,
     ) {
         game.dispatch
             .queue_pending(Pending::Enter(Screen::Die(DiePhase::Init)));
@@ -602,15 +597,15 @@ pub(crate) fn miner_drawer(game: &mut Game, miner: &Miner) {
     let mut adj = 1;
     for _ in 0..align {
         if level_get_tile_type(tile, air, jump) == TileType::Item {
-            level_erase_item(tile);
-            game_got_item(miner.x);
+            level_erase_item(game.level, tile);
+            game_got_item(game, miner.x);
         }
         tile += adj;
         adj ^= 30;
     }
 }
 
-pub(crate) fn miner_init() {
+pub(crate) fn miner_init(level: i32) {
     let mut miner = GAME_STATE
         .miner
         .lock()
@@ -621,7 +616,7 @@ pub(crate) fn miner_init() {
     miner.align = 4;
     miner.moving = false;
     miner.air = 0;
-    miner_save(&miner);
+    miner_save(level, &miner);
 }
 
 #[cfg(test)]

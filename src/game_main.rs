@@ -1,5 +1,5 @@
 use crate::common::{HEIGHT, Key, WIDTH};
-use crate::game::{GAME_STATE, Game};
+use crate::game::Game;
 use crate::misc::{
     Timer, Viewport, colour_rgb, timer_set, timer_update, video_viewport, windowed_size,
 };
@@ -376,9 +376,7 @@ pub(crate) fn game_frame(
     crate::dispatch::run_drawer(game);
     // timer_flash keeps rate == 0 (25 / (TICKRATE * 8) = 25/480), so
     // timer_update returns only 0 or 1 and `!= 0` is the exact bool flip.
-    GAME_STATE
-        .flash
-        .fetch_xor(timer_update(timer_flash) != 0, Relaxed);
+    game.flash ^= timer_update(timer_flash) != 0;
 }
 
 // Read-only view of the framebuffer (palette indices) and the border colour,

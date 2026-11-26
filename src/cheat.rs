@@ -53,8 +53,8 @@ pub(crate) enum CheatHandler {
     CodeEntry,
 }
 
-pub(crate) fn cheat_handler() -> CheatHandler {
-    if GAME_STATE.cheat_enabled.load(Ordering::Relaxed) {
+pub(crate) fn cheat_handler(game: &Game) -> CheatHandler {
+    if game.cheat_enabled {
         CheatHandler::LevelSelect
     } else {
         CheatHandler::CodeEntry
@@ -85,11 +85,11 @@ pub(crate) fn cheat_level_select(game: &mut Game) {
     }
 
     level -= 1;
-    if level == GAME_STATE.level.load(Ordering::Relaxed) {
+    if level == game.level {
         return;
     }
 
-    GAME_STATE.level.store(level, Ordering::Relaxed);
+    game.level = level;
 
     game.dispatch.queue_pending(Pending::ReinitRoom);
 }
@@ -116,8 +116,7 @@ pub(crate) fn cheat_code_entry(game: &mut Game, key: Key) {
         .expect("GAME_STATE.miner lock poisoned")
         .y;
     // C gates on the room and Willy's height first, then the code word
-    let on_entry_floor =
-        GAME_STATE.level.load(Ordering::Relaxed) == FIRSTLANDING && y == FIRSTLANDING_FLOOR_Y;
+    let on_entry_floor = game.level == FIRSTLANDING && y == FIRSTLANDING_FLOOR_Y;
     let pos = if on_entry_floor {
         code_progress(CHEAT_POS.load(Ordering::Relaxed), key)
     } else {

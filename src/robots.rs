@@ -3,8 +3,8 @@
 //
 // This is a faithful, behaviour-preserving port. Like miner.rs, it runs
 // mid-frame inside do_game_ticker/do_game_drawer, receiving Willy as `&Miner`
-// from the caller's single pass lock, and reading `clock_ticks`, `level`, and
-// `mode` via plain atomic loads from GAME_STATE.
+// from the caller's single pass lock plus the `clock_ticks` value, and
+// reading `level`/`mode` from the owned Game.
 //
 // Robot state (C `robotThis[8]` and the `curRobot` cursor) was file-static in
 // robots.c and nothing else referenced it, so after this port it is
@@ -12,10 +12,9 @@
 
 use crate::audio::{Sfx, audio_sfx};
 use crate::common::WIDTH;
-use crate::game::{GAME_STATE, GameMode, LIVES, MASTERBEDROOM, Miner};
+use crate::game::{Game, GameMode, LIVES, MASTERBEDROOM, Miner};
 use crate::video::{video_draw_arrow, video_draw_robot, video_draw_sprite};
 use std::cell::RefCell;
-use std::sync::atomic::Ordering;
 
 // C `POS(x, y)`: tile column x, pixel row y → videoPixel buffer offset.
 const fn pos(x: i32, y: i32) -> i32 {
@@ -1348,11 +1347,11 @@ fn do_draw_arrow(robot: &Robot) {
 
 // --- Entry points (called from game.rs / title.rs) ---------------------------
 
-pub(crate) fn robots_ticker(miner: &Miner) {
-    // One load per tick: nothing inside the loop writes clock_ticks (the
-    // clock writes in do_game_ticker run after robots_ticker returns), so
-    // this is unobservable versus loading inside each Maria step.
-    let clock_ticks = GAME_STATE.clock_ticks.load(Ordering::Relaxed);
+pub(crate) fn robots_ticker(clock_ticks: i32, miner: &Miner) {
+    // The caller passes one load per tick: nothing inside the loop writes
+    // clock_ticks (the clock writes in do_game_ticker run after
+    // robots_ticker returns), so this is unobservable versus loading
+    // inside each Maria step.
     ROBOTS.with(|robots| {
         for robot in robots.borrow_mut().this.iter_mut() {
             robot.step(miner, clock_ticks);
@@ -1381,9 +1380,9 @@ fn robots_for(level: i32, maria_done: bool) -> [Robot; 8] {
     robots
 }
 
-pub(crate) fn robots_init() {
-    let level = GAME_STATE.level.load(Ordering::Relaxed);
-    let maria_done = GAME_STATE.mode() == GameMode::Maria;
+pub(crate) fn robots_init(game: &Game) {
+    let level = game.level;
+    let maria_done = game.mode == GameMode::Maria;
     ROBOTS.with(|robots| robots.borrow_mut().this = robots_for(level, maria_done));
 }
 

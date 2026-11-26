@@ -1,7 +1,7 @@
 use crate::audio::{MusicScore, audio_music, audio_music_playing};
 use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{GamePhase, Pending, Screen, TitlePhase};
-use crate::game::{GAME_STATE, Game, GameMode, game_draw_status, game_game_reset};
+use crate::game::{Game, GameMode, game_draw_status, game_game_reset};
 use crate::game_main::{do_quit, system_border, system_is_joy_fire};
 use crate::levels::{level_item_count, level_restore_items};
 use crate::miner::miner_init;
@@ -55,31 +55,29 @@ const INK_ARG_SLOT: usize = 3;
 pub(crate) fn game_start(game: &mut Game) {
     video_pixel_fill(128 * WIDTH, 64 * WIDTH);
 
-    game_game_reset();
-    game_draw_status();
+    game_game_reset(game);
+    game_draw_status(game);
 
-    GAME_STATE.level.store(THEBATHROOM, Ordering::Relaxed);
+    game.level = THEBATHROOM;
     let debug_items = crate::game_main::DEBUG_ITEM_COUNT.load(Ordering::Relaxed);
     if debug_items >= 0 {
-        GAME_STATE.item_count.store(debug_items, Ordering::Relaxed);
+        game.item_count = debug_items;
     } else {
-        GAME_STATE
-            .item_count
-            .store(level_item_count(), Ordering::Relaxed);
+        game.item_count = level_item_count();
     }
     level_restore_items();
 
-    miner_init();
+    miner_init(game.level);
 
-    if GAME_STATE.cheat_enabled.load(Ordering::Relaxed) {
+    if game.cheat_enabled {
         robots_draw_cheat();
     }
 
-    GAME_STATE.set_mode(GameMode::Normal);
+    game.mode = GameMode::Normal;
     // gamePaused = 0 (both halves of the old combined int, for the same
     // exact reset-state parity as game_game_reset)
-    GAME_STATE.paused.store(false, Ordering::Relaxed);
-    GAME_STATE.pause_anim.store(0, Ordering::Relaxed);
+    game.paused = false;
+    game.pause_anim = 0;
 
     game.dispatch.set_screen(Screen::Game(GamePhase::Init));
 }
@@ -88,7 +86,7 @@ pub(crate) fn do_title_ticker(game: &mut Game) {
     if audio_music_playing() {
         TITLE_FX.with(|fx| {
             let mut fx = fx.borrow_mut();
-            if GAME_STATE.flash.load(Ordering::Relaxed) {
+            if game.flash {
                 fx.text_jsw[PAPER_ARG_SLOT] = b'\x0b';
                 fx.text_jsw[INK_ARG_SLOT] = b'\x02';
             } else {
