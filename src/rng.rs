@@ -82,6 +82,41 @@ mod tests {
     // First 12 outputs after srand(seed), captured from real glibc rand().
     // Includes seed 0 (glibc maps it to 1) and seeds >= 2^31 (negative int32
     // seed path).
+
+    // On glibc, here's how to (re)generate the expected values:
+    // (you'll want to use rustfmt to replace the tabs etc)
+    // #include <stdio.h>
+    // #include <stdlib.h>
+    //
+    // int main(void)
+    // {
+    //   static const unsigned int seeds[] = {
+    //     0,
+    //     1,
+    //     42,
+    //     12345,
+    //     1700000000,
+    //     2147483647,
+    //     4000000000
+    //   };
+    //
+    //   printf("const VECTORS: &[(u32, [i32; 12])] = &[\n");
+    //   for (unsigned int s = 0; s < sizeof(seeds) / sizeof(seeds[0]); s++) {
+    //     printf("\t(\n");
+    //     printf("\t\t%u,\n", seeds[s]);
+    //     srand(seeds[s]);
+    //
+    //     printf("\t\t[\n\t\t\t");
+    //     for (int i = 0; i < 12; i++) {
+    //       printf("%d%s", rand(), i == 11 ? "\n\t\t],\n" : ", ");
+    //     }
+    //     printf("\t),\n");
+    //   }
+    //   printf("];\n");
+    //
+    //   return 0;
+    // }
+
     const VECTORS: &[(u32, [i32; 12])] = &[
         (
             0,
