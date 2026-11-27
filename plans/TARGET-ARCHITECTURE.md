@@ -196,7 +196,7 @@ Target yardsticks. These move toward their goal plan by plan:
 | yardstick | today | target |
 |---|---|---|
 | `clippy::pedantic` warnings | 303 | 0, enforced in `Cargo.toml` `[lints.clippy]` |
-| files with mutable statics / `thread_local!`s for state | 15 | 0 outside the platform shell; the audio back-channel atomics in one module |
+| files with mutable statics / `thread_local!`s for state | 1 (game_main.rs platform shell; audio atomics in audio.rs) after Part 2 | 0 outside the platform shell; the audio back-channel atomics in one module |
 | `GAME_STATE` | gone (deleted in Phase 5, `5b905dd`; was 17 atomics + 4 mutexes at `195c4cc`, 15 at `b76a605` after Phase 1 dissolved `input`/`audio_pan_x`) | gone |
 | `Mutex` shared with the audio thread | 1 (`AUDIO_STATE`) | 0 (message passing) |
 | `REPLAY_MODE`-style mode flags in game code | yes | 0 (platform trait) |
@@ -247,10 +247,12 @@ to attach to.
    *waypoint*: mechanical, small and verified. Converting
    `fn f(game: &mut Game)` into `impl Game { fn f(&mut self) }` later
    is a near-trivial rename.
-2. **OWNED-GAME-STATE Part 2 (Phases 7-8).** Fold the per-module
-   thread-locals and the video buffer into `Game`. **Required** under
-   this target (principle 1); the plan's older "low value" note is
-   superseded (updated in the plan itself).
+2. **OWNED-GAME-STATE Part 2 (Phases 7-8) - done.** The per-module
+   thread-locals and the video buffer are folded into `Game`
+   (`84a6bb1`, `de61fb4`, `1dc6b41`, `79a105f`, `eb6f789`): every
+   game-state thread-local lives on `Game` now; `thread_local!`
+   remains only in the platform shell (game_main.rs) and the only
+   `Mutex` is `AUDIO_STATE`.
 3. **METHODS (new plan).** Move behaviour onto owning types, module by
    module: `impl Miner`, `impl Robots`, `impl Room`, and `impl Game`
    for orchestration. Narrow the borrows at each leaf (principles 2-3).
@@ -306,9 +308,8 @@ per AGENTS.md.
 
 ## Status
 
-Steps done: OWNED-GAME-STATE Part 1 (Phases 1-6, `d369e20` last) —
-`GAME_STATE` is gone, the owned `Game` holds everything, and the
-post-Phase-1 checkpoint is resolved (this roadmap's step 1), decision
-recorded 2026-11-26. Next on this roadmap: step 2 (OWNED-GAME-STATE Part 2,
-Phases 7-8: fold the per-module thread-locals and the video buffer
-into `Game`).
+Steps done: OWNED-GAME-STATE complete (Phases 1-8, `eb6f789` last) —
+`GAME_STATE` is gone, the owned `Game` holds everything including the
+video buffer, and the post-Phase-1 checkpoint is resolved (this
+roadmap's step 1), decision recorded 2026-11-26. Next on this roadmap:
+step 3 (METHODS: move behaviour onto the owning types).

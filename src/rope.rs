@@ -4,9 +4,6 @@ use crate::game::{
     COLDSTORE, Direction, Facing, Game, ONTHEROOF, QUIRKAFLEEG, SWIMMINGPOOL, THEBEACH,
 };
 use crate::levels::level_dir;
-use crate::video::{
-    VIDEO_PIXEL, buf_index, video_draw_rope_seg, video_draw_rope_seg_inner, video_pixel_has_willy,
-};
 
 const ROPE_SEGS: i32 = 33;
 
@@ -207,13 +204,12 @@ fn do_rope_drawer(game: &mut Game) {
         let mut x = rope.x * 8;
         let mut y: i32 = 0;
 
-        video_draw_rope_seg(x, ink);
+        game.video.draw_rope_seg(x, ink);
 
         if rope.pos == 0 {
             rope.side = !rope.side;
         }
 
-        let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
         for (seg, data) in (1..ROPE_SEGS).zip(ROPE_DATA.iter().skip(data_idx)) {
             y += data.y;
             // C: ROPE_MOVE[side] — segments offset against side's bit
@@ -224,7 +220,7 @@ fn do_rope_drawer(game: &mut Game) {
 
             // Check for Willy collision
             let willy_rope_zero = game.miner_willy_rope == 0;
-            if willy_rope_zero && video_pixel_has_willy(&pixels[buf_index(pos)]) {
+            if willy_rope_zero && game.video.has_willy_at(pos) {
                 game.miner_willy_rope = seg;
                 rope.hold = true;
             }
@@ -250,7 +246,7 @@ fn do_rope_drawer(game: &mut Game) {
                 game.miner.align = 4;
             }
 
-            video_draw_rope_seg_inner(&mut pixels, pos, ink);
+            game.video.draw_rope_seg_inner(pos, ink);
         }
 
         // Handle negative minerWillyRope

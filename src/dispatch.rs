@@ -233,13 +233,10 @@ mod tests {
 
     #[test]
     fn paused_draw_once_drawer_fires_once_then_clears_to_pause_cheat() {
-        // The draw body writes the shared video buffer, which parallel test
-        // threads may also be drawing into — clear the frame flag so
-        // do_game_drawer early-returns and this test isolates just the
-        // once-gate (the real draw path is covered by the pause-level
-        // golden scenario).
+        // The video buffer is this test's own Game (Phase 8), so the draw
+        // path runs for real; the once-gate assertions below are unaffected.
         let mut game = Game::new(0);
-        game.frame = false;
+        game.frame = true;
         game.dispatch.screen = Screen::Game(GamePhase::PausedDrawOnce);
         game.dispatch.pending = None;
         run_drawer(&mut game);

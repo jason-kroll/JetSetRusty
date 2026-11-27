@@ -2,13 +2,11 @@ use crate::audio::{MusicScore, audio_music, audio_music_playing};
 use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{GamePhase, Pending, Screen, TitlePhase};
 use crate::game::{Game, GameMode, game_draw_status, game_game_reset};
-use crate::game_main::{do_quit, system_border, system_is_joy_fire};
+use crate::game_main::{do_quit, system_is_joy_fire};
 use crate::levels::{level_item_count, level_restore_items};
 use crate::miner::miner_init;
 use crate::robots::robots_draw_cheat;
-use crate::video::{
-    tile_2_pixel, video_cycle_colours, video_pixel_fill, video_write, video_write_large,
-};
+use crate::video::tile_2_pixel;
 use std::sync::atomic::Ordering;
 
 const THEBATHROOM: i32 = 33;
@@ -53,7 +51,7 @@ const PAPER_ARG_SLOT: usize = 1;
 const INK_ARG_SLOT: usize = 3;
 
 pub(crate) fn game_start(game: &mut Game) {
-    video_pixel_fill(128 * WIDTH, 64 * WIDTH);
+    game.video.pixel_fill(128 * WIDTH, 64 * WIDTH);
 
     game_game_reset(game);
     game_draw_status(game);
@@ -65,12 +63,12 @@ pub(crate) fn game_start(game: &mut Game) {
     } else {
         game.item_count = level_item_count();
     }
-    level_restore_items();
+    level_restore_items(&mut game.levels);
 
     miner_init(game);
 
     if game.cheat_enabled {
-        robots_draw_cheat();
+        robots_draw_cheat(&mut game.video);
     }
 
     game.mode = GameMode::Normal;
@@ -116,11 +114,11 @@ pub(crate) fn do_title_ticker(game: &mut Game) {
     }
 }
 
-pub(crate) fn do_title_drawer(game: &Game) {
+pub(crate) fn do_title_drawer(game: &mut Game) {
     if audio_music_playing() {
         let text_jsw = &game.title_fx.text_jsw;
         for &tile in TITLE_JSW.iter() {
-            video_write(tile_2_pixel(tile), &text_jsw[..]);
+            game.video.write(tile_2_pixel(tile), &text_jsw[..]);
         }
         return;
     }
@@ -130,11 +128,13 @@ pub(crate) fn do_title_drawer(game: &Game) {
         (fx.colour_cycle, fx.text_frame, fx.text_pos)
     };
     if colour_cycle == 1 {
-        system_border(video_cycle_colours());
+        let cycled = game.video.cycle_colours();
+        game.video.set_border(cycled);
     }
 
-    video_write_large(0, 0, c"\x01\x01\x02\x07".to_bytes_with_nul());
-    video_write_large(
+    game.video
+        .write_large(0, 0, c"\x01\x01\x02\x07".to_bytes_with_nul());
+    game.video.write_large(
         -(text_frame & 6),
         19 * 8,
         &TEXT_TICKER[usize::try_from(text_pos).expect("text pos >= 0")..],
@@ -152,65 +152,66 @@ pub(crate) fn do_title_responder(game: &mut Game, key: Key) {
 
 // b"" byte-string literals carry the interior nul bytes these control strings need
 pub(crate) fn do_title_init(game: &mut Game) {
-    system_border(0x0);
-    video_pixel_fill(0, WIDTH * HEIGHT);
+    game.video.set_border(0x0);
+    game.video.pixel_fill(0, WIDTH * HEIGHT);
 
-    video_write(16 * WIDTH + 144, b"\x01\x00\x02\x05\x10\x11\x12\x13\0");
-    video_write(
+    game.video
+        .write(16 * WIDTH + 144, b"\x01\x00\x02\x05\x10\x11\x12\x13\0");
+    game.video.write(
         24 * WIDTH + 128,
         c"\x10\x14\x01\x05\x14\x14\x02\x09\x10\x14".to_bytes_with_nul(),
     );
-    video_write(
+    game.video.write(
         32 * WIDTH + 112,
         b"\x01\x00\x02\x05\x10\x11\x01\x05\x14\x14\x02\x09\x10\x11\x01\x09\x14\x14\0",
     );
-    video_write(
+    game.video.write(
         40 * WIDTH + 96,
         b"\x01\x00\x02\x05\x10\x14\x01\x05\x14\x14\x02\x09\x10\x14\x01\x09\x14\x14\x14\x14\0",
     );
-    video_write(
+    game.video.write(
             48 * WIDTH + 80,
             b"\x01\x00\x02\x05\x10\x11\x01\x05\x14\x14\x02\x09\x10\x11\x01\x09\x14\x14\x02\x01\x10\x14\x14\x14\0",
         );
-    video_write(
+    game.video.write(
             56 * WIDTH + 64,
             b"\x01\x00\x02\x05\x14\x14\x01\x05\x14\x14\x02\x09\x10\x14\x01\x09\x14\x14\x02\x00\x10\x14\x01\x01\x14\x14\x01\x09\x14\x14\0",
         );
-    video_write(
+    game.video.write(
             64 * WIDTH + 64,
             b"\x01\x05\x02\x01\x12\x13\x14\x14\x01\x09\x02\x05\x12\x13\x02\x00\x10\x11\x01\x00\x14\x14\x01\x01\x14\x14\x01\x09\x14\x14\0",
         );
-    video_write(
+    game.video.write(
             72 * WIDTH + 64,
             b"\x01\x01\x14\x14\x01\x05\x02\x01\x12\x13\x14\x14\x01\x00\x02\x05\x12\x13\x14\x14\x01\x01\x14\x14\x01\x09\x14\x14\0",
         );
-    video_write(
+    game.video.write(
             80 * WIDTH + 64,
             b"\x01\x01\x02\x00\x12\x13\x14\x14\x01\x05\x02\x01\x14\x13\x14\x14\x01\x00\x02\x05\x12\x13\x01\x01\x14\x14\x01\x09\x14\x14\0",
         );
-    video_write(
+    game.video.write(
             88 * WIDTH + 80,
             b"\x01\x01\x02\x00\x14\x13\x14\x14\x01\x05\x02\x01\x14\x13\x14\x14\x01\x01\x14\x14\x01\x09\x14\x14\0",
         );
-    video_write(
+    game.video.write(
             96 * WIDTH + 96,
             b"\x01\x01\x02\x00\x14\x13\x14\x14\x01\x05\x02\x01\x12\x13\x01\x01\x14\x14\x01\x09\x14\x14\0",
         );
-    video_write(
+    game.video.write(
         104 * WIDTH + 112,
         b"\x01\x01\x02\x00\x14\x13\x14\x14\x14\x14\x01\x09\x14\x14\0",
     );
-    video_write(
+    game.video.write(
         112 * WIDTH + 128,
         c"\x01\x01\x14\x13\x14\x14\x01\x09\x14\x14".to_bytes_with_nul(),
     );
-    video_write(
+    game.video.write(
         120 * WIDTH + 144,
         c"\x01\x01\x12\x13\x01\x09\x10\x11".to_bytes_with_nul(),
     );
 
-    video_write_large(0, 0, b"\x01\x00\x02\x04\0");
-    video_write_large(0, 19 * 8, TEXT_TICKER);
+    game.video.write_large(0, 0, b"\x01\x00\x02\x04\0");
+    game.video.write_large(0, 19 * 8, TEXT_TICKER);
 
     {
         let fx = &mut game.title_fx;

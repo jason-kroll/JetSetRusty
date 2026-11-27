@@ -1,15 +1,14 @@
 # PLAN: replace the GAME_STATE static with an owned `Game`
 
-> **PART 1 COMPLETE (Phases 1-6).** Part 2 (Phases 7-8, folding the per-module thread-locals and the video buffer into `Game`) is the remaining work. Commit list in *Status* at the bottom.
+> **COMPLETE (Phases 1-8).** `GAME_STATE` was deleted in Phase 5, and Part 2 (Phases 7-8) folded every per-module thread-local and the video buffer into the owned `Game`. Commit list in *Status* at the bottom.
 
 Task: replace `static GAME_STATE: LazyLock<GameState>` (game.rs:222), a
 process-global of 17 atomics and 4 mutexes, with a plain
 `struct Game` that `run()` and `replay::run()` own and pass down as
 `&mut Game`. Part 1 (Phases 1-6) retires `GAME_STATE` completely.
-Part 2 (Phases 7-8) is the remaining work; TARGET-ARCHITECTURE.md
-principle 1 makes it required, not optional (see *Part 2*). It folds
-in the per-module thread-locals and the video buffer, now that the
-context exists.
+Part 2 (Phases 7-8), required by TARGET-ARCHITECTURE.md principle 1,
+folded in the per-module thread-locals and the video buffer (see
+*Part 2*).
 
 **Phase 1 stands alone, and there is a checkpoint after it.** Phase 1
 needs no `Game` and is an improvement on its own terms. After it lands,
@@ -848,7 +847,7 @@ stands. It also missed that 802's `mode` writes are read by 824's path
 (`robots_init`, robots.rs:1388); that is now in *Why*, and its
 conclusion (harmless) stands.
 
-## Status: PART 1 COMPLETE (Phases 1-6); Part 2 (Phases 7-8) next
+## Status: COMPLETE (Phases 1-8)
 
 Gates green after each commit (`cargo fmt --check`, `cargo clippy
 --all-targets --locked -- -D warnings`, `cargo test --locked`,
@@ -927,6 +926,23 @@ Gates green after each commit (`cargo fmt --check`, `cargo clippy
   `5b905dd`, an empty shell would trip dead_code): AGENTS.md's `Game`
   section, borrow rule and module-table rows; plan banners and
   statuses; replay.rs comment wording.
+- `19c78e0` docs hygiene after Part 1: stale AGENTS.md/plans
+  references fixed, and the where-are-we review's findings recorded
+  (the Phase 7-8 hazard list, the AUDIO-MESSAGE-PASSING audit result,
+  the PEDANTIC decision).
+- `84a6bb1` Phase 7a: CLOCK_REDRAW, DIE_LEVEL and the fn-local CHEAT_POS
+  into `Game` as plain fields (clock_redraw/die_level/cheat_pos).
+- `de61fb4` Phase 7b: LoaderFx, CodesState, TitleFx, GameOverFx into
+  `Game`; the game-less drawers gained a game param.
+- `1dc6b41` Phase 7c: MinerFx, RobotsState, RopeState into `Game`.
+- `79a105f` Phase 7d: LevelsFx into `Game` as `Box<LevelsFx>`; the
+  level fns take `&LevelsFx`/`&mut LevelsFx`.
+- `eb6f789` Phase 8: the `Video` struct (pixels, text_ink, framebuffer,
+  border) into `Game` as `game.video`; VIDEO_PIXEL/TEXT_INK/
+  FRAMEBUFFER/BORDER_INDEX deleted; the stateful `video_*` free fns
+  became `Video` methods; the dispatch.rs PausedDrawOnce workaround is
+  deleted. End-state greps: `thread_local!` only in game_main.rs
+  (platform), `Mutex` only AUDIO_STATE (audio thread).
 
 Phase 2 review (reviewer-p2 subagent, reviewer.toml profile): verdict
 ACCEPT, no critical findings, no warnings. It verified seeding
@@ -981,3 +997,17 @@ one-to-one mapping of every live `system_get_event` arm (the one path
 the goldens don't cover), and every pan call site's value and
 ordering. Nothing applied: its one optional suggestion (document the
 `Some(Key::None)` contract) is already in `game_frame`'s comment.
+
+Part 2 reviews (reviewer-p7a..p8 subagents, reviewer.toml profile), all
+verdict ACCEPT with no behavioural defect: p7a verified the scalar
+initializers, the &mut widenings and cheat_pos semantics, and required
+one comment fix (the `cheat` golden pins cheat_enabled's persistence,
+not cheat_pos's - applied in the amended commit); p7b verified all four
+per-screen initializers and RMW orders; p7c verified the MinerFx/
+RobotsState/RopeState constructors, the do_rope_drawer early-return
+equivalence and the clone snapshots; p7d verified LevelsFx::new, the
+boxed field and all call-site borrows, and suggested the ConveyR
+"do not symmetrise" comment (applied); p8 verified Video::new, the
+set_pixel pixel+framebuffer pairing, the text_ink write-back, the
+output path and the end-state greps - its only finding was the stale
+banner/Status this docs commit fixes.

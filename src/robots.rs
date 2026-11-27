@@ -13,7 +13,7 @@
 use crate::audio::{Sfx, audio_sfx};
 use crate::common::WIDTH;
 use crate::game::{Game, GameMode, LIVES, MASTERBEDROOM, Miner};
-use crate::video::{video_draw_arrow, video_draw_robot, video_draw_sprite};
+use crate::video::Video;
 
 // C `POS(x, y)`: tile column x, pixel row y → videoPixel buffer offset.
 const fn pos(x: i32, y: i32) -> i32 {
@@ -117,12 +117,12 @@ impl Robot {
         }
     }
 
-    fn draw(&self) {
+    fn draw(&self, video: &mut Video) {
         match self.draw {
             Draw::Nothing => {}
-            Draw::Robot => do_draw_robot(self),
-            Draw::Toilet => do_draw_toilet(self),
-            Draw::Arrow => do_draw_arrow(self),
+            Draw::Robot => do_draw_robot(video, self),
+            Draw::Toilet => do_draw_toilet(video, self),
+            Draw::Arrow => do_draw_arrow(video, self),
         }
     }
 }
@@ -1330,20 +1330,20 @@ fn do_move_maria(robot: &mut Robot, miner: &Miner, clock_ticks: i32) {
 
 // --- Draw handlers -----------------------------------------------------------
 
-fn do_draw_robot(robot: &Robot) {
+fn do_draw_robot(video: &mut Video, robot: &Robot) {
     // C would dereference a null gfx here; a data-table bug, so fail loudly.
     let gfx = robot.gfx.expect("do_draw_robot: robot has no gfx");
-    video_draw_robot(robot.pos, &gfx[robot.anim.row()], robot.ink);
+    video.draw_robot(robot.pos, &gfx[robot.anim.row()], robot.ink);
 }
 
-fn do_draw_toilet(robot: &Robot) {
+fn do_draw_toilet(video: &mut Video, robot: &Robot) {
     let gfx = robot.gfx.expect("do_draw_toilet: robot has no gfx");
-    video_draw_sprite(robot.pos, &gfx[robot.anim.row()], 0x0, 0x7);
+    video.draw_sprite(robot.pos, &gfx[robot.anim.row()], 0x0, 0x7);
 }
 
-fn do_draw_arrow(robot: &Robot) {
+fn do_draw_arrow(video: &mut Video, robot: &Robot) {
     if robot.arrow_column() < 32 {
-        video_draw_arrow(robot.pos + robot.arrow_pixel_offset(), robot.speed);
+        video.draw_arrow(robot.pos + robot.arrow_pixel_offset(), robot.speed);
     }
 }
 
@@ -1359,9 +1359,9 @@ pub(crate) fn robots_ticker(game: &mut Game) {
     }
 }
 
-pub(crate) fn robots_drawer(game: &Game) {
+pub(crate) fn robots_drawer(game: &mut Game) {
     for robot in game.robots.this.iter() {
-        robot.draw();
+        robot.draw(&mut game.video);
     }
 }
 
@@ -1393,11 +1393,11 @@ pub(crate) fn robots_flush(game: &mut Game) {
     };
 }
 
-pub(crate) fn robots_draw_cheat() {
+pub(crate) fn robots_draw_cheat(video: &mut Video) {
     // Maria's two colour layers, drawn next to the lives in the status area.
     let pos = i32::try_from(LIVES).expect("LIVES fits i32") + WIDTH - 24;
-    video_draw_robot(pos, &ROBOT_GFX[43][0], 0x7);
-    video_draw_robot(pos, &ROBOT_GFX[44][0], 0x5);
+    video.draw_robot(pos, &ROBOT_GFX[43][0], 0x7);
+    video.draw_robot(pos, &ROBOT_GFX[44][0], 0x5);
 }
 
 #[cfg(test)]

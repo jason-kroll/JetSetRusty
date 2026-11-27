@@ -1,8 +1,6 @@
 use crate::common::WIDTH;
-use crate::game::Direction;
-use crate::game_main::system_border;
-use crate::video::{video_draw_tile, video_pixel_fill, video_text_width, video_write};
-use std::cell::RefCell;
+use crate::game::{Direction, Game};
+use crate::video::{Video, video_text_width};
 
 const LEVEL_W: usize = 32;
 const LEVEL_HEIGHT: usize = 16;
@@ -4930,28 +4928,30 @@ static LEVEL_DATA: [LevelData; 60] = [
 ];
 
 // Mutable state derived from the immutable LEVEL_DATA source of truth, in
-// one struct (main-thread only, so the thread-local RefCell needs no
-// unsafe).
-struct LevelsFx {
+// one struct (private fields; held by Game as Box<LevelsFx> since
+// OWNED-GAME-STATE Phase 7d).
+pub(crate) struct LevelsFx {
     active: [LevelData; 60],
     convey_rotate: [usize; 2],
     tile: [Tile; LEVEL_TILES],
 }
 
-thread_local! {
-    static LEVELS_FX: RefCell<LevelsFx> = RefCell::new(LevelsFx {
-        active: LEVEL_DATA,
-        convey_rotate: [0; 2],
-        tile: [const {
-            Tile {
-                tile_type: TileType::Space,
-                gfx: [0u8; 8],
-                paper: [0; 3],
-                ink: [0; 3],
-                draw_mode: DrawMode::Tile,
-            }
-        }; LEVEL_TILES],
-    });
+impl LevelsFx {
+    pub(crate) fn new() -> Self {
+        Self {
+            active: LEVEL_DATA,
+            convey_rotate: [0; 2],
+            tile: [const {
+                Tile {
+                    tile_type: TileType::Space,
+                    gfx: [0u8; 8],
+                    paper: [0; 3],
+                    ink: [0; 3],
+                    draw_mode: DrawMode::Tile,
+                }
+            }; LEVEL_TILES],
+        }
+    }
 }
 
 static GFX_SPACE: [u8; 8] = [0u8; 8];
@@ -4971,12 +4971,10 @@ struct Tile {
     pub(crate) draw_mode: DrawMode,
 }
 
-pub(crate) fn level_set_border() {
-    LEVELS_FX.with(|fx| {
-        let t = &mut fx.borrow_mut().tile[0];
-        system_border(t.ink[0]);
-        t.ink[0] = (t.ink[0] + 3) & 0xf;
-    });
+pub(crate) fn level_set_border(game: &mut Game) {
+    let ink0 = game.levels.tile[0].ink[0];
+    game.video.set_border(ink0);
+    game.levels.tile[0].ink[0] = (ink0 + 3) & 0xf;
 }
 
 pub(crate) fn level_dir(level: i32, dir: Direction) -> i32 {
@@ -4988,25 +4986,23 @@ pub(crate) fn level_item_count() -> i32 {
     i32::try_from(total).expect("total item count fits i32")
 }
 
-fn restore_items() {
-    LEVELS_FX.with(|fx| {
-        let levels = &mut fx.borrow_mut().active;
-        *levels = LEVEL_DATA;
-        for level in levels.iter_mut() {
-            for &item in level.item.iter().take(level.item_count) {
-                let item_pos = usize::try_from(item).expect("item pos >= 0");
-                level.data[item_pos] = 1;
-            }
+fn restore_items(levels: &mut LevelsFx) {
+    let active = &mut levels.active;
+    *active = LEVEL_DATA;
+    for level in active.iter_mut() {
+        for &item in level.item.iter().take(level.item_count) {
+            let item_pos = usize::try_from(item).expect("item pos >= 0");
+            level.data[item_pos] = 1;
         }
-    });
+    }
 }
 
-pub(crate) fn level_restore_items() {
-    restore_items();
+pub(crate) fn level_restore_items(levels: &mut LevelsFx) {
+    restore_items(levels);
 }
 
-fn do_tile(cell: usize, tile: &Tile) {
-    video_draw_tile(
+fn do_tile(video: &mut Video, cell: usize, tile: &Tile) {
+    video.draw_tile(
         i32::try_from(cell).expect("tile cell < 512"),
         tile.gfx,
         tile.paper[2],
@@ -5023,20 +5019,17 @@ fn do_flash(tile: &mut Tile, flash: bool) {
     tile.ink[2] = tile.ink[usize::from(flash)];
 }
 
-pub(crate) fn level_erase_item(level: i32, tile: i32) {
+pub(crate) fn level_erase_item(levels: &mut LevelsFx, level: i32, tile: i32) {
     let tile = usize::try_from(tile).expect("item tile is non-negative");
     let level = usize::try_from(level).expect("level 0..59");
-    LEVELS_FX.with(|fx| {
-        let mut fx = fx.borrow_mut();
-        fx.active[level].data[tile] = 0;
-        let attr = fx.active[level].info[0].attr;
-        let t = &mut fx.tile[tile];
-        t.tile_type = TileType::Space;
-        t.gfx = GFX_SPACE;
-        t.paper[0] = u8::try_from(attr >> 4).expect("attr high nibble fits u8");
-        t.ink[0] = (attr & 15) as u8;
-        t.draw_mode = DrawMode::Tile;
-    });
+    levels.active[level].data[tile] = 0;
+    let attr = levels.active[level].info[0].attr;
+    let t = &mut levels.tile[tile];
+    t.tile_type = TileType::Space;
+    t.gfx = GFX_SPACE;
+    t.paper[0] = u8::try_from(attr >> 4).expect("attr high nibble fits u8");
+    t.ink[0] = (attr & 15) as u8;
+    t.draw_mode = DrawMode::Tile;
 }
 
 // Pure mapping cores of level_get_tile_type / level_get_tile_ramp.
@@ -5068,74 +5061,72 @@ pub(crate) fn tile_type_ramp_for(raw: TileType) -> TileType {
 // Space by stated design — the same result the old `as usize` wrap produced
 // by landing on the >= LEVEL_TILES guard — and the single checked
 // conversion happens here, after the guard.
-pub(crate) fn level_get_tile_ramp(tile: i32) -> TileType {
+pub(crate) fn level_get_tile_ramp(levels: &LevelsFx, tile: i32) -> TileType {
     if tile < 0 || tile >= i32::try_from(LEVEL_TILES).expect("LEVEL_TILES = 512 fits i32") {
         return TileType::Space;
     }
     let tile = usize::try_from(tile).expect("guarded to 0..512");
-    tile_type_ramp_for(LEVELS_FX.with(|fx| fx.borrow().tile[tile].tile_type))
+    tile_type_ramp_for(levels.tile[tile].tile_type)
 }
 
-pub(crate) fn level_get_tile_type(tile: i32, air: i32, jump: i32) -> TileType {
+pub(crate) fn level_get_tile_type(levels: &LevelsFx, tile: i32, air: i32, jump: i32) -> TileType {
     if tile < 0 || tile >= i32::try_from(LEVEL_TILES).expect("LEVEL_TILES = 512 fits i32") {
         return TileType::Space;
     }
     let tile = usize::try_from(tile).expect("guarded to 0..512");
-    let raw = LEVELS_FX.with(|fx| fx.borrow().tile[tile].tile_type);
+    let raw = levels.tile[tile].tile_type;
     tile_type_for(raw, air, jump)
 }
 
-pub(crate) fn level_ticker() {
-    LEVELS_FX.with(|fx| {
-        let mut fx = fx.borrow_mut();
-        let (left_offset, right_offset) = (fx.convey_rotate[0], fx.convey_rotate[1]);
-        for t in fx.tile.iter_mut() {
-            match t.tile_type {
-                TileType::ConveyL | TileType::RampLC => {
-                    t.gfx[left_offset] = t.gfx[left_offset].rotate_right(2);
-                }
-                TileType::ConveyR | TileType::RampRC => {
-                    t.gfx[right_offset] = t.gfx[left_offset].rotate_left(2);
-                }
-                _ => {}
+pub(crate) fn level_ticker(levels: &mut LevelsFx) {
+    let (left_offset, right_offset) = (levels.convey_rotate[0], levels.convey_rotate[1]);
+    for t in levels.tile.iter_mut() {
+        match t.tile_type {
+            TileType::ConveyL | TileType::RampLC => {
+                t.gfx[left_offset] = t.gfx[left_offset].rotate_right(2);
             }
+            TileType::ConveyR | TileType::RampRC => {
+                // Reads gfx[left_offset] but writes gfx[right_offset] -
+                // faithful to the C original's LevelTicker; the goldens pin
+                // this. Do not symmetrise.
+                t.gfx[right_offset] = t.gfx[left_offset].rotate_left(2);
+            }
+            _ => {}
         }
-    });
+    }
 }
 
 // game.c
-pub(crate) fn level_drawer(flash: bool) {
-    LEVELS_FX.with(|fx| {
-        let tiles = &mut fx.borrow_mut().tile;
-        for (cell, t) in tiles.iter_mut().enumerate() {
-            match t.draw_mode {
-                DrawMode::Tile => do_tile(cell, t),
-                DrawMode::Item => {
-                    do_item(t);
-                    do_tile(cell, t);
-                }
-                DrawMode::Flash => {
-                    do_flash(t, flash);
-                    do_tile(cell, t);
-                }
+pub(crate) fn level_drawer(game: &mut Game) {
+    let flash = game.flash;
+    for (cell, t) in game.levels.tile.iter_mut().enumerate() {
+        match t.draw_mode {
+            DrawMode::Tile => do_tile(&mut game.video, cell, t),
+            DrawMode::Item => {
+                do_item(t);
+                do_tile(&mut game.video, cell, t);
+            }
+            DrawMode::Flash => {
+                do_flash(t, flash);
+                do_tile(&mut game.video, cell, t);
             }
         }
-    });
+    }
 }
 
 // c"" literals forbid the interior nul bytes these control strings carry
-pub(crate) fn level_init(level: i32) {
-    let level_idx = usize::try_from(level).expect("level 0..59");
+pub(crate) fn level_init(game: &mut Game) {
+    let level_idx = usize::try_from(game.level).expect("level 0..59");
 
-    LEVELS_FX.with(|fx| {
-        let mut fx = fx.borrow_mut();
-        // Bind the fields directly: through RefMut's Deref the borrow
-        // checker cannot see that active/tile/convey_rotate are disjoint.
+    {
+        // Bind the fields directly: they are disjoint fields of plain
+        // structs, so the borrow checker sees that already.
+        let Game { levels, video, .. } = game;
         let LevelsFx {
             active,
             tile,
             convey_rotate,
-        } = &mut *fx;
+        } = &mut **levels;
         let level = &active[level_idx];
 
         let mut item: u8 = 0;
@@ -5172,19 +5163,19 @@ pub(crate) fn level_init(level: i32) {
         convey_rotate[0] = dir;
         convey_rotate[1] = 2 - dir;
 
-        video_pixel_fill(129 * WIDTH, 8 * WIDTH);
+        video.pixel_fill(129 * WIDTH, 8 * WIDTH);
 
         // Set paper=0, ink=6. The interior nul is the \x01 control code's argument,
         // not a terminator; video_write skips control+argument pairs (as does the C original).
-        video_write(0, b"\x01\x00\x02\x06\x00");
+        video.write(0, b"\x01\x00\x02\x06\x00");
 
         let title = std::ffi::CString::new(level.title).expect("level title has no interior NUL");
         let title_width = video_text_width(title.as_bytes_with_nul());
-        video_write(
+        video.write(
             (16 * 8 + 1) * WIDTH + (WIDTH - title_width) / 2,
             title.as_bytes_with_nul(),
         );
-    });
+    }
 }
 
 #[cfg(test)]

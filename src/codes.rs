@@ -4,19 +4,20 @@ use crate::common::Key::{Enter, Escape, K1, K2, K3, K4};
 use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{Dispatch, Pending, Screen, TitlePhase};
 use crate::game::Game;
-use crate::game_main::{do_quit, system_border};
+use crate::game_main::do_quit;
 use crate::rng::GlibcRand;
 
-use crate::video::{video_draw_robot, video_pixel_fill, video_write, video_write_large};
+use crate::video::Video;
 
 pub(crate) fn do_codes_responder(game: &mut Game, key: Key) {
     let Game {
         codes,
         dispatch,
         rng,
+        video,
         ..
     } = game;
-    codes.do_codes_responder(key, dispatch, rng);
+    codes.do_codes_responder(key, dispatch, rng, video);
 }
 
 pub(crate) fn do_codes_ticker(game: &mut Game) {
@@ -24,14 +25,16 @@ pub(crate) fn do_codes_ticker(game: &mut Game) {
 }
 
 pub(crate) fn do_codes_drawer(game: &mut Game) {
-    game.codes.do_codes_drawer();
+    game.codes.do_codes_drawer(&mut game.video);
 }
 
 /// The codes screen's enter work, run when Pending::Enter(Screen::Codes) is
 /// consumed; the screen itself is installed by the dispatcher.
 pub(crate) fn codes_enter(game: &mut Game) {
-    let Game { codes, rng, .. } = game;
-    codes.codes_enter(rng);
+    let Game {
+        codes, rng, video, ..
+    } = game;
+    codes.codes_enter(rng, video);
 }
 
 pub(crate) struct CodesState {
@@ -78,7 +81,7 @@ impl CodesState {
         (i32::from(self.code[p]) - 1) << s
     }
 
-    fn get_code(&mut self, rng: &mut GlibcRand) {
+    fn get_code(&mut self, rng: &mut GlibcRand, video: &mut Video) {
         let mut location: [u8; 5] = [0x02, 0x07, b' ', b' ', 0x00];
 
         self.needed = rng.rand() % 180;
@@ -86,7 +89,7 @@ impl CodesState {
         location[2] = u8::try_from(self.needed % 18).expect("needed < 180 so %18 < 18") + b'A';
         location[3] = u8::try_from(self.needed / 18).expect("needed < 180 so /18 < 10") + b'0';
 
-        video_write_large(29 * 8, 8 * 8, &location[..]);
+        video.write_large(29 * 8, 8 * 8, &location[..]);
 
         self.needed = CODES_DIGIT[usize::try_from(self.needed).expect("needed 0..179")];
 
@@ -98,21 +101,21 @@ impl CodesState {
         self.cell[CELL_PAPER_CTRL] = 0x01;
         self.cell[CELL_INK_CTRL] = 0x02;
 
-        draw_cursor(&self.code, &mut self.cell, 1);
-        draw_cursor(&self.code, &mut self.cell, 2);
-        draw_cursor(&self.code, &mut self.cell, 3);
+        draw_cursor(video, &self.code, &mut self.cell, 1);
+        draw_cursor(video, &self.code, &mut self.cell, 2);
+        draw_cursor(video, &self.code, &mut self.cell, 3);
     }
 
-    fn do_codes_drawer(&mut self) {
+    fn do_codes_drawer(&mut self, video: &mut Video) {
         self.cell[CELL_INK_ARG] = 0x07;
-        draw_cursor(&self.code, &mut self.cell, self.pos);
+        draw_cursor(video, &self.code, &mut self.cell, self.pos);
 
         if self.key == CodesKey::Idle {
             return;
         }
 
         self.cell[CELL_INK_ARG] = self.code[usize::from(self.pos_last)];
-        draw_cursor(&self.code, &mut self.cell, self.pos_last);
+        draw_cursor(video, &self.code, &mut self.cell, self.pos_last);
 
         self.key = CodesKey::Idle;
     }
@@ -137,7 +140,13 @@ impl CodesState {
     }
 
     // b"" byte-string literals carry the interior nul bytes these control strings need
-    fn do_codes_responder(&mut self, key: Key, dispatch: &mut Dispatch, rng: &mut GlibcRand) {
+    fn do_codes_responder(
+        &mut self,
+        key: Key,
+        dispatch: &mut Dispatch,
+        rng: &mut GlibcRand,
+        video: &mut Video,
+    ) {
         match key {
             K1 => self.key = CodesKey::Digit(1), // blue
             K2 => self.key = CodesKey::Digit(2), // red
@@ -164,13 +173,13 @@ impl CodesState {
                     return;
                 }
 
-                video_write_large(
+                video.write_large(
                     0,
                     8 * 8,
                     b"\x01\x00\x02\x05Sorry, try code at location     \x00",
                 );
                 self.attempt = Attempt::Second;
-                self.get_code(rng);
+                self.get_code(rng, video);
             }
 
             Escape => do_quit(),
@@ -180,24 +189,24 @@ impl CodesState {
     }
 
     // b"" byte-string literals carry the interior nul bytes these control strings need
-    fn codes_enter(&mut self, rng: &mut GlibcRand) {
-        system_border(0);
-        video_pixel_fill(0, WIDTH * HEIGHT);
-        video_write_large(
+    fn codes_enter(&mut self, rng: &mut GlibcRand, video: &mut Video) {
+        video.set_border(0);
+        video.pixel_fill(0, WIDTH * HEIGHT);
+        video.write_large(
             0,
             8 * 8,
             b"\x01\x00\x02\x05Enter Code at grid location     \x00",
         );
-        video_write(88 * WIDTH + 3 * 8 - 1, c"\x02\x07\x15".to_bytes_with_nul());
-        video_draw_robot(88 * WIDTH + 2 * 8, &CODES_SPRITE[0], 1);
-        video_write(88 * WIDTH + 6 * 8 - 1, c"\x15".to_bytes_with_nul());
-        video_draw_robot(88 * WIDTH + 5 * 8, &CODES_SPRITE[1], 2);
-        video_write(88 * WIDTH + 9 * 8 - 1, c"\x15".to_bytes_with_nul());
-        video_draw_robot(88 * WIDTH + 8 * 8, &CODES_SPRITE[2], 3);
-        video_write(88 * WIDTH + 12 * 8 - 1, c"\x15".to_bytes_with_nul());
-        video_draw_robot(88 * WIDTH + 11 * 8, &CODES_SPRITE[3], 4);
+        video.write(88 * WIDTH + 3 * 8 - 1, c"\x02\x07\x15".to_bytes_with_nul());
+        video.draw_robot(88 * WIDTH + 2 * 8, &CODES_SPRITE[0], 1);
+        video.write(88 * WIDTH + 6 * 8 - 1, c"\x15".to_bytes_with_nul());
+        video.draw_robot(88 * WIDTH + 5 * 8, &CODES_SPRITE[1], 2);
+        video.write(88 * WIDTH + 9 * 8 - 1, c"\x15".to_bytes_with_nul());
+        video.draw_robot(88 * WIDTH + 8 * 8, &CODES_SPRITE[2], 3);
+        video.write(88 * WIDTH + 12 * 8 - 1, c"\x15".to_bytes_with_nul());
+        video.draw_robot(88 * WIDTH + 11 * 8, &CODES_SPRITE[3], 4);
 
-        self.get_code(rng);
+        self.get_code(rng, video);
     }
 }
 
@@ -241,9 +250,9 @@ const CELL_PAPER_ARG: usize = 1;
 const CELL_INK_CTRL: usize = 2;
 const CELL_INK_ARG: usize = 3;
 
-fn draw_cursor(code: &[u8; 4], cell: &mut [u8; 7], pos: u8) {
+fn draw_cursor(video: &mut Video, code: &[u8; 4], cell: &mut [u8; 7], pos: u8) {
     let pixel = 88 * WIDTH + 16 * 8;
     cell[CELL_PAPER_ARG] = code[usize::from(pos)];
-    video_write(pixel + i32::from(pos) * 24, &cell[..]);
-    video_write(pixel + 8 * WIDTH + i32::from(pos) * 24, &cell[..]);
+    video.write(pixel + i32::from(pos) * 24, &cell[..]);
+    video.write(pixel + 8 * WIDTH + i32::from(pos) * 24, &cell[..]);
 }

@@ -2,11 +2,7 @@ use crate::audio::{Sfx, audio_play, audio_sfx};
 use crate::common::WIDTH;
 use crate::dispatch::{GameOverPhase, Pending, Screen, TitlePhase};
 use crate::game::Game;
-use crate::game_main::system_border;
 use crate::miner::miner_draw_sprite;
-use crate::video::{
-    video_draw_sprite, video_pixel_fill, video_pixel_paper_fill, video_write_large,
-};
 static PLINTH_SPRITE: [u16; 16] = [
     14316, 30702, 0, 28662, 61431, 61431, 54619, 56251, 54619, 57339, 60791, 61175, 28022, 0,
     30702, 14316,
@@ -41,11 +37,12 @@ impl GameOverFx {
     }
 }
 
-pub(crate) fn gameover_drawer(game: &Game) {
+pub(crate) fn gameover_drawer(game: &mut Game) {
     let ticks = game.gameover_fx.boot_ticks;
     if ticks <= 96 {
-        video_draw_sprite((ticks & 126) * WIDTH + 15 * 8, &BOOT_SPRITE, 0x0, 0x7);
-        video_pixel_paper_fill(
+        game.video
+            .draw_sprite((ticks & 126) * WIDTH + 15 * 8, &BOOT_SPRITE, 0x0, 0x7);
+        game.video.pixel_paper_fill(
             0,
             128 * WIDTH,
             u8::try_from((ticks & 12) >> 2).expect("masked to 2 bits"),
@@ -58,8 +55,8 @@ pub(crate) fn gameover_drawer(game: &Game) {
 
     {
         let fx = &game.gameover_fx;
-        video_write_large(7 * 8, 6 * 8, &fx.text_game[..]);
-        video_write_large(18 * 8, 6 * 8, &fx.text_over[..]);
+        game.video.write_large(7 * 8, 6 * 8, &fx.text_game[..]);
+        game.video.write_large(18 * 8, 6 * 8, &fx.text_over[..]);
     }
 }
 
@@ -98,11 +95,12 @@ pub(crate) fn gameover_ticker(game: &mut Game) {
 }
 
 pub(crate) fn gameover_init(game: &mut Game) {
-    system_border(0x0);
-    video_pixel_fill(0, 128 * WIDTH);
+    game.video.set_border(0x0);
+    game.video.pixel_fill(0, 128 * WIDTH);
     // Upstream 783d7c1: draw Willy via Miner_DrawSprite with index 2.
-    miner_draw_sprite(96 * WIDTH + 15 * 8, 0x0, 0x7, 2);
-    video_draw_sprite(112 * WIDTH + 15 * 8, &PLINTH_SPRITE, 0x0, 0x2);
+    miner_draw_sprite(&mut game.video, 96 * WIDTH + 15 * 8, 0x0, 0x7, 2);
+    game.video
+        .draw_sprite(112 * WIDTH + 15 * 8, &PLINTH_SPRITE, 0x0, 0x2);
     game.gameover_fx.boot_ticks = 0;
 
     audio_play(false);

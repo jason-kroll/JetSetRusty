@@ -2,15 +2,12 @@ use crate::audio::{Sfx, audio_reduce_music_speed, audio_sfx};
 use crate::common::WIDTH;
 use crate::dispatch::{DiePhase, GameOverPhase, GamePhase, Pending, Screen};
 use crate::game::{Game, LIVES};
-use crate::game_main::system_border;
-use crate::video::{video_draw_sprite, video_pixel_ink_fill, video_pixel_paper_fill};
-
 use crate::miner::miner_restore;
 
 static DIE_BLANK: [u16; 16] = [0; 16];
 
-pub(crate) fn die_drawer(game: &Game) {
-    video_pixel_ink_fill(
+pub(crate) fn die_drawer(game: &mut Game) {
+    game.video.pixel_ink_fill(
         0,
         128 * WIDTH,
         u8::try_from(game.die_level >> 1).expect("die level 0..=15"),
@@ -32,7 +29,7 @@ pub(crate) fn die_ticker(game: &mut Game) {
         return;
     }
 
-    video_draw_sprite(
+    game.video.draw_sprite(
         i32::try_from(LIVES).expect("LIVES fits i32") + game.lives * 16,
         &DIE_BLANK,
         0x0,
@@ -47,8 +44,8 @@ pub(crate) fn die_ticker(game: &mut Game) {
 pub(crate) fn die_init(game: &mut Game) {
     game.lives -= 1;
     game.die_level = 15;
-    system_border(0x0);
-    video_pixel_paper_fill(0, 128 * WIDTH, 0x0);
+    game.video.set_border(0x0);
+    game.video.pixel_paper_fill(0, 128 * WIDTH, 0x0);
     let pan = game.miner.x;
     audio_sfx(Sfx::Die, pan);
     game.dispatch.set_screen(Screen::Die(DiePhase::Anim));

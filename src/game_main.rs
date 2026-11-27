@@ -3,6 +3,7 @@ use crate::game::Game;
 use crate::misc::{
     Timer, Viewport, colour_rgb, timer_set, timer_update, video_viewport, windowed_size,
 };
+use crate::video::Video;
 use sdl3::EventPump;
 use sdl3::JoystickSubsystem;
 use sdl3::audio::{AudioCallback, AudioFormat, AudioSpec, AudioStream};
@@ -15,7 +16,7 @@ use sdl3::render::{BlendMode, ScaleMode, Texture};
 use std::cell::{Cell, RefCell};
 use std::process::ExitCode;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 
 pub(crate) const SAMPLERATE: i32 = 22050;
 pub(crate) const TICKRATE: i32 = 60;
@@ -150,15 +151,10 @@ impl JoyState {
 
 // The event pump is owned by run() but stored here so system_is_key and
 // system_get_event can reach it from deep in the game code. Main thread only.
-//
-// FRAMEBUFFER is everything the game has drawn: one palette index (0-15) per
-// pixel, written by system_set_pixel. It persists across frames, because the
-// game only redraws pixels that change, and present_frame() copies all of it
-// to the SDL texture once per frame. Keeping it in our own buffer, not a
-// locked SDL surface, makes the game's output independent of SDL.
+// (The framebuffer itself moved into Game as game.video in OWNED-GAME-STATE
+// Phase 8; present_frame reads it from there.)
 thread_local! {
     static EVENT_PUMP:  RefCell<Option<EventPump>>               = const { RefCell::new(None) };
-    static FRAMEBUFFER: RefCell<[u8; WIDTH as usize * HEIGHT as usize]> = const { RefCell::new([0; WIDTH as usize * HEIGHT as usize]) };
     // In replay mode, the SDL keycodes the script is holding down this frame;
     // system_is_key reads this instead of SDL's keyboard state. None = live play.
     static REPLAY_HELD: RefCell<Option<Vec<i32>>> = const { RefCell::new(None) };
@@ -169,7 +165,6 @@ thread_local! {
     static JOY_SUBSYSTEM: RefCell<Option<JoystickSubsystem>> = const { RefCell::new(None) };
 }
 
-static BORDER_INDEX: AtomicUsize = AtomicUsize::new(0);
 static GAME_RUNNING: AtomicBool = AtomicBool::new(true);
 static REPLAY_MODE: AtomicBool = AtomicBool::new(false);
 // `--items N`: debug override for the remaining-item count at game start
@@ -293,14 +288,6 @@ fn open_joystick(id: JoystickId) {
     });
 }
 
-pub(crate) fn system_set_pixel(pos: usize, index: u8) {
-    FRAMEBUFFER.with(|fb| fb.borrow_mut()[pos] = index);
-}
-
-pub(crate) fn system_border(index: u8) {
-    BORDER_INDEX.store(usize::from(index), Relaxed);
-}
-
 // ---- Private SDL helpers ----------------------------------------------------
 
 // SDL calls this on its audio thread whenever the output stream needs more
@@ -335,11 +322,11 @@ impl AudioCallback<i16> for SdlAudioCallback {
 // the B, G, R bytes are written; the alpha byte is left untouched, as the
 // original per-pixel writes did. ARGB8888 is 4 bytes/pixel, laid out B,G,R,A
 // in memory on little-endian.
-fn present_frame(texture: &mut Texture) {
+fn present_frame(video: &Video, texture: &mut Texture) {
     texture
         .with_lock(None, |buf: &mut [u8], pitch: usize| {
-            FRAMEBUFFER.with(|fb| {
-                for (pos, &index) in fb.borrow().iter().enumerate() {
+            video.with_framebuffer(|fb| {
+                for (pos, &index) in fb.iter().enumerate() {
                     let offset = (pos / WIDTH as usize) * pitch + (pos & 255) * 4;
                     let [r, g, b] = colour_rgb(usize::from(index));
                     buf[offset] = b;
@@ -377,16 +364,6 @@ pub(crate) fn game_frame(
     // timer_flash keeps rate == 0 (25 / (TICKRATE * 8) = 25/480), so
     // timer_update returns only 0 or 1 and `!= 0` is the exact bool flip.
     game.flash ^= timer_update(timer_flash) != 0;
-}
-
-// Read-only view of the framebuffer (palette indices) and the border colour,
-// for replay hashing and frame dumps.
-pub(crate) fn with_framebuffer<R>(f: impl FnOnce(&[u8]) -> R) -> R {
-    FRAMEBUFFER.with(|fb| f(&fb.borrow()[..]))
-}
-
-pub(crate) fn border_index() -> usize {
-    BORDER_INDEX.load(Relaxed)
 }
 
 pub(crate) fn set_replay_mode() {
@@ -734,7 +711,7 @@ pub(crate) fn run() -> ExitCode {
             game_frame(&mut game, &mut timer_flash, system_get_event);
         }
 
-        present_frame(&mut texture);
+        present_frame(&game.video, &mut texture);
 
         // Re-letterbox for the window's current size. output_size is the
         // renderer's drawable size in pixels, so HiDPI scaling is handled;
@@ -770,7 +747,7 @@ pub(crate) fn run() -> ExitCode {
             target.set_scale_mode(ScaleMode::Nearest);
         }
 
-        let [r, g, b] = colour_rgb(BORDER_INDEX.load(Relaxed));
+        let [r, g, b] = colour_rgb(game.video.border_index());
         canvas.set_draw_color(Color::RGB(r, g, b));
         canvas.clear();
         canvas

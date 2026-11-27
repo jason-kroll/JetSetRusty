@@ -4,9 +4,10 @@
 // This is a faithful, behaviour-preserving port. The miner state lives in
 // Game.miner (Phase 5: a plain field, no lock); the minerWillyRope field is
 // Game.miner_willy_rope. The ticker/drawer paths take `&mut Game` and touch
-// game.miner directly; only the pure physics leaves (solid_check, is_solid,
-// jump_step, ground_check, fall_step, decide_movement) take &Miner/&mut
-// Miner. die.rs and cheat.rs read miner state through game as well.
+// game.miner directly; only the pure physics leaves (solid_check, jump_step,
+// ground_check, fall_step, decide_movement) take &Miner/&mut Miner, and
+// is_solid additionally takes &LevelsFx for the tile lookup. die.rs and
+// cheat.rs read miner state through game as well.
 
 use crate::audio::audio_willy_sfx;
 use crate::common::Key;
@@ -17,9 +18,11 @@ use crate::game::{
 use crate::game_main::{
     system_is_joy_fire, system_is_joy_left, system_is_joy_right, system_is_key,
 };
-use crate::levels::{TileType, level_erase_item, level_get_tile_ramp, level_get_tile_type};
+use crate::levels::{
+    LevelsFx, TileType, level_erase_item, level_get_tile_ramp, level_get_tile_type,
+};
 use crate::misc::{Timer, timer_set, timer_update};
-use crate::video::{video_draw_miner, video_draw_sprite};
+use crate::video::Video;
 
 // Conveyor direction (game.h C_NONE/C_LEFT/C_RIGHT).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,9 +141,9 @@ pub(crate) fn miner_inc_seq(game: &mut Game) {
 }
 
 // Upstream Miner_DrawSprite: minerSequence[index & 7].
-pub(crate) fn miner_draw_sprite(pos: i32, paper: u8, ink: u8, index: i32) {
+pub(crate) fn miner_draw_sprite(video: &mut Video, pos: i32, paper: u8, ink: u8, index: i32) {
     let row = MINER_SEQUENCE[usize::try_from(index & 7).expect("3-bit mask")];
-    video_draw_sprite(pos, &MINER_SPRITE[row], paper, ink);
+    video.draw_sprite(pos, &MINER_SPRITE[row], paper, ink);
 }
 
 pub(crate) fn miner_restore(game: &mut Game) {
@@ -196,11 +199,11 @@ fn solid_check(tile: i32, lookup: &dyn Fn(i32) -> TileType, miner: &Miner) -> So
     SolidOutcome::Clear
 }
 
-fn is_solid(tile: i32, miner: &mut Miner) -> bool {
+fn is_solid(levels: &LevelsFx, tile: i32, miner: &mut Miner) -> bool {
     // Copy the fields the lookup needs: the closure and the &mut miner must
     // not borrow the same place.
     let (air, jump) = (miner.air, miner.jump);
-    match solid_check(tile, &|t| level_get_tile_type(t, air, jump), miner) {
+    match solid_check(tile, &|t| level_get_tile_type(levels, t, air, jump), miner) {
         SolidOutcome::Solid => true,
         SolidOutcome::Clear => false,
         SolidOutcome::Land => {
@@ -338,10 +341,10 @@ fn move_left_right(game: &mut Game) {
         }
 
         if game.miner.air == 0 {
-            if level_get_tile_ramp(game.miner.tile + 64) == TileType::RampL {
+            if level_get_tile_ramp(&game.levels, game.miner.tile + 64) == TileType::RampL {
                 y = 8;
                 offset = 32;
-            } else if level_get_tile_ramp(game.miner.tile + 34) == TileType::RampR {
+            } else if level_get_tile_ramp(&game.levels, game.miner.tile + 34) == TileType::RampR {
                 y = -8;
                 offset = -32;
             }
@@ -352,7 +355,7 @@ fn move_left_right(game: &mut Game) {
             return;
         }
 
-        if is_solid(game.miner.tile + offset + 2, &mut game.miner) {
+        if is_solid(&game.levels, game.miner.tile + offset + 2, &mut game.miner) {
             return;
         }
 
@@ -366,10 +369,10 @@ fn move_left_right(game: &mut Game) {
         }
 
         if game.miner.air == 0 {
-            if level_get_tile_ramp(game.miner.tile + 31) == TileType::RampL {
+            if level_get_tile_ramp(&game.levels, game.miner.tile + 31) == TileType::RampL {
                 y = -8;
                 offset = -32;
-            } else if level_get_tile_ramp(game.miner.tile + 65) == TileType::RampR {
+            } else if level_get_tile_ramp(&game.levels, game.miner.tile + 65) == TileType::RampR {
                 y = 8;
                 offset = 32;
             }
@@ -380,7 +383,7 @@ fn move_left_right(game: &mut Game) {
             return;
         }
 
-        if is_solid(game.miner.tile + offset - 1, &mut game.miner) {
+        if is_solid(&game.levels, game.miner.tile + offset - 1, &mut game.miner) {
             return;
         }
 
@@ -451,7 +454,7 @@ fn do_miner_ticker(game: &mut Game) {
             usize::try_from(jump).expect("jump row >= 0"),
             game.miner.y,
             game.miner.tile,
-            &|t| level_get_tile_type(t, air, jump),
+            &|t| level_get_tile_type(&game.levels, t, air, jump),
         ) {
             JumpOutcome::Above => {
                 game_change_level(game, Direction::Above);
@@ -496,7 +499,9 @@ fn do_miner_ticker(game: &mut Game) {
 
     if game.miner.align == 4 {
         let (air, jump) = (game.miner.air, game.miner.jump);
-        match ground_check(game.miner.tile, air, &|t| level_get_tile_type(t, air, jump)) {
+        match ground_check(game.miner.tile, air, &|t| {
+            level_get_tile_type(&game.levels, t, air, jump)
+        }) {
             GroundOutcome::Below => {
                 game_change_level(game, Direction::Below);
                 return;
@@ -553,10 +558,10 @@ pub(crate) fn miner_drawer(game: &mut Game) {
     let mut align = game.miner.align;
 
     if game.miner.air == 0 {
-        if level_get_tile_ramp(game.miner.tile + 64) == TileType::RampL {
+        if level_get_tile_ramp(&game.levels, game.miner.tile + 64) == TileType::RampL {
             offset = game.miner.frame << 1;
             align = yalign(offset);
-        } else if level_get_tile_ramp(game.miner.tile + 65) == TileType::RampR {
+        } else if level_get_tile_ramp(&game.levels, game.miner.tile + 65) == TileType::RampR {
             offset = 6 - (game.miner.frame << 1);
             align = yalign(offset);
         }
@@ -567,7 +572,7 @@ pub(crate) fn miner_drawer(game: &mut Game) {
             .miner
             .dir
             .sprite_row(usize::try_from(game.miner.frame).expect("frame 0..=3"));
-    if video_draw_miner(
+    if game.video.draw_miner(
         ((game.miner.y + offset) << 8) | game.miner.x,
         &MINER_SPRITE[row],
         game.miner_attr_split,
@@ -580,7 +585,7 @@ pub(crate) fn miner_drawer(game: &mut Game) {
     let mut tile = game.miner.tile;
     let mut adj = 1;
     for _ in 0..align {
-        if level_get_tile_type(tile, air, jump) == TileType::Harm {
+        if level_get_tile_type(&game.levels, tile, air, jump) == TileType::Harm {
             game.dispatch
                 .queue_pending(Pending::Enter(Screen::Die(DiePhase::Init)));
             return;
@@ -592,8 +597,8 @@ pub(crate) fn miner_drawer(game: &mut Game) {
     let mut tile = game.miner.tile;
     let mut adj = 1;
     for _ in 0..align {
-        if level_get_tile_type(tile, air, jump) == TileType::Item {
-            level_erase_item(game.level, tile);
+        if level_get_tile_type(&game.levels, tile, air, jump) == TileType::Item {
+            level_erase_item(&mut game.levels, game.level, tile);
             game_got_item(game, game.miner.x);
         }
         tile += adj;

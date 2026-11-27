@@ -11,13 +11,9 @@ Read it first when judging whether a proposed change is worth making.
 
 ## Open
 
-| Document | State |
-|---|---|
-| [OWNED-GAME-STATE.md](OWNED-GAME-STATE.md) | **Part 1 (Phases 1-6) delivered** (`64511b7`, `e55b480`, `31c7977`, `e754746`, `d6ad51b`, `41d4504`, `3072402`, `fcc9a34`, `5b905dd`, `d369e20`): `GAME_STATE` is gone, replaced by the owned `Game` passed down as `&mut Game`. **Part 2 (Phases 7-8) is the remaining work**: fold the per-module thread-locals and the video buffer into `Game`. |
-
-No other plan is open. New work (for example deeper per-room golden
-coverage beyond the left-edge sweeps) needs a new plan document, not the
-reopening of a COMPLETE one.
+None. New work (for example deeper per-room golden coverage beyond the
+left-edge sweeps) needs a new plan document, not the reopening of a
+COMPLETE one.
 
 ## Delivered (history only - do not re-execute)
 
@@ -31,6 +27,7 @@ reopening of a COMPLETE one.
 | [MINER-FACING-TYPES.md](MINER-FACING-TYPES.md) | Typed Willy's movement state (`Facing`, moving, `Conveyor`), the deferred item from ENUMS-AS-INTEGERS. |
 | [NARROW-TYPES-AT-BOUNDARIES.md](NARROW-TYPES-AT-BOUNDARIES.md) | Narrowed storage/IO types (`usize` indices, `u8` palette) with checked conversions at each boundary. Superseded by the residual plan below. |
 | [NARROW-TYPES-RESIDUAL.md](NARROW-TYPES-RESIDUAL.md) | Cast-lint ratchet (four clippy cast lints denied) plus the `PixelFlags` newtype; records the deliberate lint-invisible `as` stays. |
+| [OWNED-GAME-STATE.md](OWNED-GAME-STATE.md) | Replaced the `GAME_STATE` static with an owned `Game` passed down as `&mut Game` (Part 1, Phases 1-6), then folded every per-module thread-local and the video buffer into it (Part 2, Phases 7-8, `eb6f789`). No mutable game statics remain outside the platform shell and the audio mutex. |
 | [PHYSICS-UNIT-TESTS.md](PHYSICS-UNIT-TESTS.md) | Extracted pure cores from the miner physics and pinned them with unit tests. |
 | [PIXEL-FLAG-ACCESSOR.md](PIXEL-FLAG-ACCESSOR.md) | Un-duplicated `B_WILLY` behind `video_pixel_has_willy`. |
 | [PUB-VISIBILITY-SWEEP.md](PUB-VISIBILITY-SWEEP.md) | Swept `pub` to `pub(crate)` and denied `unreachable_pub`. |

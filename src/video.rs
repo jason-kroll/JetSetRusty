@@ -1,9 +1,4 @@
 use crate::common::{HEIGHT, WIDTH};
-use crate::game_main::system_set_pixel;
-
-use std::cell::Cell;
-use std::sync::LazyLock;
-use std::sync::Mutex;
 
 ///////////////
 // From video.h
@@ -65,18 +60,290 @@ pub(crate) struct Pixel {
     flags: PixelFlags,
 }
 
-pub(crate) static VIDEO_PIXEL: LazyLock<Mutex<Vec<Pixel>>> = LazyLock::new(|| {
-    Mutex::new(vec![
-        Pixel {
-            ink: 0,
-            flags: PixelFlags::EMPTY,
-        };
-        WIDTH as usize * HEIGHT as usize
-    ])
-});
+/// The video state, held by `Game` as `game.video` since OWNED-GAME-STATE
+/// Phase 8 (previously the `VIDEO_PIXEL` Mutex static and the `TEXT_INK`
+/// thread-local in this module, plus `FRAMEBUFFER`/`BORDER_INDEX` in
+/// game_main.rs).
+pub(crate) struct Video {
+    pixels: Vec<Pixel>,
+    text_ink: [u8; 2],
+    framebuffer: [u8; WIDTH as usize * HEIGHT as usize],
+    border: usize,
+}
 
-thread_local! {
-    static TEXT_INK: Cell<[u8; 2]> = const { Cell::new([0, 0]) };
+impl Video {
+    pub(crate) fn new() -> Self {
+        Self {
+            pixels: vec![
+                Pixel {
+                    ink: 0,
+                    flags: PixelFlags::EMPTY,
+                };
+                WIDTH as usize * HEIGHT as usize
+            ],
+            text_ink: [0, 0],
+            framebuffer: [0; WIDTH as usize * HEIGHT as usize],
+            border: 0,
+        }
+    }
+
+    /// One pixel write: the pixel buffer and the palette-index framebuffer
+    /// always receive the same ink (the old video_set_pixel + system_set_pixel).
+    fn set_pixel(&mut self, pos: i32, ink: u8) {
+        let i = buf_index(pos);
+        self.pixels[i].ink = ink;
+        self.framebuffer[i] = ink;
+    }
+
+    pub(crate) fn set_border(&mut self, ink: u8) {
+        self.border = usize::from(ink);
+    }
+
+    pub(crate) fn border_index(&self) -> usize {
+        self.border
+    }
+
+    /// Read-only view of the palette-index framebuffer, for replay hashing
+    /// and frame dumps.
+    pub(crate) fn with_framebuffer<R>(&self, f: impl FnOnce(&[u8]) -> R) -> R {
+        f(&self.framebuffer)
+    }
+
+    pub(crate) fn has_willy_at(&self, pos: i32) -> bool {
+        self.pixels[buf_index(pos)].flags.has_willy()
+    }
+
+    // game.c and title.c
+    pub(crate) fn cycle_colours(&mut self) -> u8 {
+        for pos in 0..self.pixels.len() {
+            let ink = (self.pixels[pos].ink + 3) & 0xf;
+            let pos_i = i32::try_from(pos).expect("framebuffer pos fits i32");
+            self.set_pixel(pos_i, ink);
+        }
+        self.pixels[0].ink
+    }
+
+    // gameover.c, game.c
+    pub(crate) fn pixel_paper_fill(&mut self, pos: i32, size: i32, ink: u8) {
+        for p in pos..pos + size {
+            let i = buf_index(p);
+            if !self.pixels[i].flags.contains(PixelFlags::LEVEL) {
+                self.set_pixel(p, ink);
+            }
+        }
+    }
+
+    // game.c is still using this
+    pub(crate) fn pixel_ink_fill(&mut self, pos: i32, size: i32, ink: u8) {
+        for p in pos..pos + size {
+            let i = buf_index(p);
+            if self.pixels[i].flags.contains(PixelFlags::LEVEL) {
+                self.set_pixel(p, ink);
+            }
+        }
+    }
+
+    pub(crate) fn pixel_fill(&mut self, pos: i32, size: i32) {
+        for p in pos..pos + size {
+            let i = buf_index(p);
+            self.pixels[i].flags = PixelFlags::EMPTY;
+            self.set_pixel(p, 0x0);
+        }
+    }
+
+    pub(crate) fn draw_rope_seg(&mut self, pos: i32, ink: u8) {
+        self.draw_rope_seg_inner(pos, ink);
+    }
+
+    pub(crate) fn draw_rope_seg_inner(&mut self, pos: i32, ink: u8) {
+        let i = buf_index(pos);
+        self.pixels[i].flags = PixelFlags::LEVEL;
+        self.set_pixel(pos, ink);
+    }
+
+    // robots.c
+    pub(crate) fn draw_arrow(&mut self, pos: i32, dir: i32) {
+        let width = WIDTH;
+        let mut pos = pos + dir;
+
+        self.pixels[buf_index(pos)].flags |= PixelFlags::ROBOT | PixelFlags::LEVEL;
+        self.set_pixel(pos, 7);
+        self.pixels[buf_index(pos + 6)].flags |= PixelFlags::ROBOT | PixelFlags::LEVEL;
+        self.set_pixel(pos + 6, 7);
+        pos += width;
+        self.pixels[buf_index(pos + width)].flags |= PixelFlags::ROBOT | PixelFlags::LEVEL;
+        self.set_pixel(pos + width, 7);
+        self.pixels[buf_index(pos + width + 6)].flags |= PixelFlags::ROBOT | PixelFlags::LEVEL;
+        self.set_pixel(pos + width + 6, 7);
+        pos -= dir;
+        for i in 0..8 {
+            let p = pos + i;
+            self.pixels[buf_index(p)].flags |= PixelFlags::ROBOT | PixelFlags::LEVEL;
+            self.set_pixel(p, 7);
+        }
+    }
+
+    pub(crate) fn draw_tile(&mut self, tile: i32, what: [u8; 8], paper: u8, ink: u8) {
+        let mut pos = tile_2_pixel(tile) + 7;
+        let colour = [paper, ink];
+
+        for byte in what {
+            for bit in 0..8 {
+                let d = (byte >> bit) & B_LEVEL;
+                let p = pos - bit;
+                let i = buf_index(p);
+                self.pixels[i].flags = PixelFlags::from_bits(d);
+                self.set_pixel(p, colour[usize::from(d)]);
+            }
+            pos += WIDTH;
+        }
+    }
+
+    // miner.c still needs this
+    pub(crate) fn draw_miner(&mut self, pos: i32, line: &[u16; 16], level: i32) -> bool {
+        let attr = [0x8u8, 0x8, 0x8, 0x1];
+        let mut die = false;
+
+        let mut pos = pos & !7;
+        let y0 = pos / WIDTH;
+        pos += 15;
+
+        for (row, word) in line.iter().copied().enumerate() {
+            let row_i = i32::try_from(row).expect("sprite row < 16");
+            let ink = attr[usize::try_from((y0 + row_i) >> level).expect("attr index 0..=3")];
+            for bit in 0..16 {
+                if ((word >> bit) & 1) != 0 {
+                    let p = pos - bit;
+                    let i = buf_index(p);
+                    if self.pixels[i].flags.contains(PixelFlags::ROBOT) {
+                        die = true;
+                    }
+                    self.pixels[i].flags |= PixelFlags::WILLY | PixelFlags::LEVEL;
+                    self.set_pixel(p, ink);
+                }
+            }
+            pos += WIDTH;
+        }
+
+        die
+    }
+
+    // robots.c needs this
+    pub(crate) fn draw_robot(&mut self, pos: i32, line: &[u16; 16], ink: u8) {
+        self.draw_robot_inner(pos, line, ink);
+    }
+
+    pub(crate) fn draw_robot_inner(&mut self, pos: i32, line: &[u16; 16], ink: u8) {
+        let mut pos = pos + 15;
+
+        for &word in line {
+            for bit in 0..16 {
+                if ((word >> bit) & 1) != 0 {
+                    let p = pos - bit;
+                    let i = buf_index(p);
+                    self.pixels[i].flags |= PixelFlags::ROBOT | PixelFlags::LEVEL;
+                    self.set_pixel(p, ink);
+                }
+            }
+            pos += WIDTH;
+        }
+    }
+
+    pub(crate) fn draw_sprite(&mut self, pos: i32, line: &[u16; 16], paper: u8, ink: u8) {
+        self.draw_sprite_inner(pos, line, paper, ink);
+    }
+
+    pub(crate) fn draw_sprite_inner(&mut self, pos: i32, line: &[u16; 16], paper: u8, ink: u8) {
+        let colour = [paper, ink];
+        let mut pos = pos + 15;
+
+        for &word in line {
+            for bit in 0..16 {
+                let d = u8::try_from((word >> bit) & 1).expect("bit is 0/1");
+                let p = pos - bit;
+                let i = buf_index(p);
+                self.pixels[i].flags = PixelFlags::from_bits(d);
+                self.set_pixel(p, colour[usize::from(d)]);
+            }
+            pos += WIDTH;
+        }
+    }
+
+    pub(crate) fn write_large(&mut self, x: i32, y: i32, text: &[u8]) {
+        let mut x = x;
+        let pos = y * WIDTH;
+
+        let mut ink = self.text_ink;
+
+        for token in text_tokens(text) {
+            let byte = match token {
+                TextToken::SetPaper(paper) => {
+                    ink[0] = paper;
+                    continue;
+                }
+                TextToken::SetInk(ink_value) => {
+                    ink[1] = ink_value;
+                    continue;
+                }
+                TextToken::Glyph(byte) => byte,
+            };
+
+            // Space is the offset for start of alphabet
+            let ch = usize::from(byte - b' ');
+            let glyph = &CHAR_SET_LARGE[ch];
+            for line in glyph.iter().take(CHAR_WIDTH).copied() {
+                if (0..WIDTH).contains(&x) {
+                    let start = pos + x;
+                    for row in 0..i32::try_from(CHAR_HEIGHT_LARGE).expect("char height fits i32") {
+                        let p = start + row * WIDTH;
+                        let bit = usize::from((line >> row) & 1);
+                        self.set_pixel(p, ink[bit]);
+                    }
+                }
+                x += 1;
+            }
+        }
+
+        self.text_ink = ink;
+    }
+
+    // game.c
+    pub(crate) fn write(&mut self, pos: i32, text: &[u8]) {
+        let mut ink = self.text_ink;
+
+        let mut pos = pos;
+
+        for token in text_tokens(text) {
+            let byte = match token {
+                TextToken::SetPaper(paper) => {
+                    ink[0] = paper;
+                    continue;
+                }
+                TextToken::SetInk(ink_value) => {
+                    ink[1] = ink_value;
+                    continue;
+                }
+                TextToken::Glyph(byte) => byte,
+            };
+
+            let ch = usize::from(byte);
+            let row = &CHAR_SET[ch];
+            let width = usize::from(row[0]);
+            for line in row.iter().take(width + 1).skip(1).copied() {
+                for idx in 0..i32::try_from(CHAR_HEIGHT).expect("char height fits i32") {
+                    let p = pos + idx * WIDTH;
+                    let i = buf_index(p);
+                    let bit = usize::from((line >> idx) & 1);
+                    self.pixels[i].flags =
+                        PixelFlags::from_bits(u8::try_from(bit).expect("bit is 0/1"));
+                    self.set_pixel(p, ink[bit]);
+                }
+                pos += 1;
+            }
+        }
+
+        self.text_ink = ink;
+    }
 }
 
 static CHAR_SET: [[u8; 10]; 128] = [
@@ -316,15 +583,6 @@ pub(crate) fn buf_index(pos: i32) -> usize {
     usize::try_from(pos).expect("negative buffer index")
 }
 
-fn video_set_pixel(pixel: &mut Pixel, pos: i32, ink: u8) {
-    pixel.ink = ink;
-    system_set_pixel(buf_index(pos), ink);
-}
-
-pub(crate) fn video_pixel_has_willy(pixel: &Pixel) -> bool {
-    pixel.flags.has_willy()
-}
-
 pub(crate) fn video_text_width(text: &[u8]) -> i32 {
     // Same semantics as the old CStr::from_ptr: stop at the first NUL byte.
     let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
@@ -332,184 +590,6 @@ pub(crate) fn video_text_width(text: &[u8]) -> i32 {
         .iter()
         .map(|&ch| i32::from(CHAR_SET[usize::from(ch)][0]))
         .sum()
-}
-
-// game.c and title.c
-pub(crate) fn video_cycle_colours() -> u8 {
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-
-    for (pos, pixel) in pixels.iter_mut().enumerate() {
-        let ink = (pixel.ink + 3) & 0xf;
-        let pos = i32::try_from(pos).expect("framebuffer pos fits i32");
-        video_set_pixel(pixel, pos, ink);
-    }
-    pixels[0].ink
-}
-
-// gameover.c, game.c
-pub(crate) fn video_pixel_paper_fill(pos: i32, size: i32, ink: u8) {
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-
-    for p in pos..pos + size {
-        let pixel = &mut pixels[buf_index(p)];
-        if !pixel.flags.contains(PixelFlags::LEVEL) {
-            video_set_pixel(pixel, p, ink);
-        }
-    }
-}
-
-// game.c is still using this
-pub(crate) fn video_pixel_ink_fill(pos: i32, size: i32, ink: u8) {
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-    for p in pos..pos + size {
-        let pixel = &mut pixels[buf_index(p)];
-        if pixel.flags.contains(PixelFlags::LEVEL) {
-            video_set_pixel(pixel, p, ink);
-        }
-    }
-}
-
-pub(crate) fn video_pixel_fill(pos: i32, size: i32) {
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-    for p in pos..pos + size {
-        let pixel = &mut pixels[buf_index(p)];
-        pixel.flags = PixelFlags::EMPTY;
-        video_set_pixel(pixel, p, 0x0);
-    }
-}
-
-pub(crate) fn video_draw_rope_seg(pos: i32, ink: u8) {
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-    video_draw_rope_seg_inner(&mut pixels, pos, ink);
-}
-
-pub(crate) fn video_draw_rope_seg_inner(pixels: &mut [Pixel], pos: i32, ink: u8) {
-    let pixel = &mut pixels[buf_index(pos)];
-    pixel.flags = PixelFlags::LEVEL;
-    video_set_pixel(pixel, pos, ink);
-}
-
-// robots.c
-pub(crate) fn video_draw_arrow(pos: i32, dir: i32) {
-    let width = WIDTH;
-    let mut pos = pos + dir;
-
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-
-    pixels[buf_index(pos)].flags |= PixelFlags::ROBOT | PixelFlags::LEVEL;
-    video_set_pixel(&mut pixels[buf_index(pos)], pos, 7);
-    pixels[buf_index(pos + 6)].flags |= PixelFlags::ROBOT | PixelFlags::LEVEL;
-    video_set_pixel(&mut pixels[buf_index(pos + 6)], pos + 6, 7);
-    pos += width;
-    pixels[buf_index(pos + width)].flags |= PixelFlags::ROBOT | PixelFlags::LEVEL;
-    video_set_pixel(&mut pixels[buf_index(pos + width)], pos + width, 7);
-    pixels[buf_index(pos + width + 6)].flags |= PixelFlags::ROBOT | PixelFlags::LEVEL;
-    video_set_pixel(&mut pixels[buf_index(pos + width + 6)], pos + width + 6, 7);
-    pos -= dir;
-    for i in 0..8 {
-        let p = pos + i;
-        let pixel = &mut pixels[buf_index(p)];
-        pixel.flags |= PixelFlags::ROBOT | PixelFlags::LEVEL;
-        video_set_pixel(pixel, p, 7);
-    }
-}
-
-pub(crate) fn video_draw_tile(tile: i32, what: [u8; 8], paper: u8, ink: u8) {
-    let mut pos = tile_2_pixel(tile) + 7;
-    let colour = [paper, ink];
-
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-
-    for byte in what {
-        for bit in 0..8 {
-            let d = (byte >> bit) & B_LEVEL;
-            let p = pos - bit;
-            let pixel = &mut pixels[buf_index(p)];
-            pixel.flags = PixelFlags::from_bits(d);
-            video_set_pixel(pixel, p, colour[usize::from(d)]);
-        }
-        pos += WIDTH;
-    }
-}
-
-// miner.c still needs this
-pub(crate) fn video_draw_miner(pos: i32, line: &[u16; 16], level: i32) -> bool {
-    let attr = [0x8u8, 0x8, 0x8, 0x1];
-    let mut die = false;
-
-    let mut pos = pos & !7;
-    let y0 = pos / WIDTH;
-    pos += 15;
-
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-
-    for (row, word) in line.iter().copied().enumerate() {
-        let row_i = i32::try_from(row).expect("sprite row < 16");
-        let ink = attr[usize::try_from((y0 + row_i) >> level).expect("attr index 0..=3")];
-        for bit in 0..16 {
-            if ((word >> bit) & 1) != 0 {
-                let p = pos - bit;
-                let pixel = &mut pixels[buf_index(p)];
-                if pixel.flags.contains(PixelFlags::ROBOT) {
-                    die = true;
-                }
-                pixel.flags |= PixelFlags::WILLY | PixelFlags::LEVEL;
-                video_set_pixel(pixel, p, ink);
-            }
-        }
-        pos += WIDTH;
-    }
-
-    die
-}
-
-// robots.c needs this
-pub(crate) fn video_draw_robot(pos: i32, line: &[u16; 16], ink: u8) {
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-    video_draw_robot_inner(&mut pixels, pos, line, ink);
-}
-
-pub(crate) fn video_draw_robot_inner(pixels: &mut [Pixel], pos: i32, line: &[u16; 16], ink: u8) {
-    let mut pos = pos + 15;
-
-    for &word in line {
-        for bit in 0..16 {
-            if ((word >> bit) & 1) != 0 {
-                let p = pos - bit;
-                let pixel = &mut pixels[buf_index(p)];
-                pixel.flags |= PixelFlags::ROBOT | PixelFlags::LEVEL;
-                video_set_pixel(pixel, p, ink);
-            }
-        }
-        pos += WIDTH;
-    }
-}
-
-pub(crate) fn video_draw_sprite(pos: i32, line: &[u16; 16], paper: u8, ink: u8) {
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-    video_draw_sprite_inner(&mut pixels, pos, line, paper, ink);
-}
-
-pub(crate) fn video_draw_sprite_inner(
-    pixels: &mut [Pixel],
-    pos: i32,
-    line: &[u16; 16],
-    paper: u8,
-    ink: u8,
-) {
-    let colour = [paper, ink];
-    let mut pos = pos + 15;
-
-    for &word in line {
-        for bit in 0..16 {
-            let d = u8::try_from((word >> bit) & 1).expect("bit is 0/1");
-            let p = pos - bit;
-            let pixel = &mut pixels[buf_index(p)];
-            pixel.flags = PixelFlags::from_bits(d);
-            video_set_pixel(pixel, p, colour[usize::from(d)]);
-        }
-        pos += WIDTH;
-    }
 }
 
 /// One parsed element of the embedded text grammar: a paper/ink control
@@ -550,133 +630,49 @@ fn text_tokens(text: &[u8]) -> impl Iterator<Item = TextToken> + '_ {
 }
 
 // used by game.c
-pub(crate) fn video_write_large(x: i32, y: i32, text: &[u8]) {
-    let mut x = x;
-    let pos = y * WIDTH;
-
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-    let mut ink = TEXT_INK.with(|t| t.get());
-
-    for token in text_tokens(text) {
-        let byte = match token {
-            TextToken::SetPaper(paper) => {
-                ink[0] = paper;
-                continue;
-            }
-            TextToken::SetInk(ink_value) => {
-                ink[1] = ink_value;
-                continue;
-            }
-            TextToken::Glyph(byte) => byte,
-        };
-
-        // Space is the offset for start of alphabet
-        let ch = usize::from(byte - b' ');
-        let glyph = &CHAR_SET_LARGE[ch];
-        for line in glyph.iter().take(CHAR_WIDTH).copied() {
-            if (0..WIDTH).contains(&x) {
-                let start = pos + x;
-                for row in 0..i32::try_from(CHAR_HEIGHT_LARGE).expect("char height fits i32") {
-                    let p = start + row * WIDTH;
-                    let pixel = &mut pixels[buf_index(p)];
-                    let bit = usize::from((line >> row) & 1);
-                    video_set_pixel(pixel, p, ink[bit]);
-                }
-            }
-            x += 1;
-        }
-    }
-
-    TEXT_INK.with(|t| t.set(ink));
-}
-
-// game.c
-pub(crate) fn video_write(pos: i32, text: &[u8]) {
-    let mut pixels = VIDEO_PIXEL.lock().expect("VIDEO_PIXEL lock poisoned");
-    let mut ink = TEXT_INK.with(|t| t.get());
-
-    let mut pos = pos;
-
-    for token in text_tokens(text) {
-        let byte = match token {
-            TextToken::SetPaper(paper) => {
-                ink[0] = paper;
-                continue;
-            }
-            TextToken::SetInk(ink_value) => {
-                ink[1] = ink_value;
-                continue;
-            }
-            TextToken::Glyph(byte) => byte,
-        };
-
-        let ch = usize::from(byte);
-        let row = &CHAR_SET[ch];
-        let width = usize::from(row[0]);
-        for line in row.iter().take(width + 1).skip(1).copied() {
-            for idx in 0..i32::try_from(CHAR_HEIGHT).expect("char height fits i32") {
-                let p = pos + idx * WIDTH;
-                let pixel = &mut pixels[buf_index(p)];
-                let bit = usize::from((line >> idx) & 1);
-                pixel.flags = PixelFlags::from_bits(u8::try_from(bit).expect("bit is 0/1"));
-                video_set_pixel(pixel, p, ink[bit]);
-            }
-            pos += 1;
-        }
-    }
-
-    TEXT_INK.with(|t| t.set(ink));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn scratch() -> Vec<Pixel> {
-        vec![
-            Pixel {
-                ink: 0,
-                flags: PixelFlags::EMPTY,
-            };
-            WIDTH as usize * HEIGHT as usize
-        ]
+    fn scratch() -> Video {
+        Video::new()
     }
 
     #[test]
     fn draw_robot_inner_sets_robot_level_flags_and_ink_on_set_bits_only() {
-        let mut pixels = scratch();
+        let mut video = scratch();
         let mut line = [0u16; 16];
         line[0] = 0b01; // bit 0 set on raster line 0
-        video_draw_robot_inner(&mut pixels, 100, &line, 0x5);
+        video.draw_robot_inner(100, &line, 0x5);
 
         // A set bit lands at pos + 15 - bit with ROBOT | LEVEL and the ink.
         let set = buf_index(100 + 15);
         assert!(
-            pixels[set]
+            video.pixels[set]
                 .flags
                 .contains(PixelFlags::ROBOT | PixelFlags::LEVEL)
         );
-        assert_eq!(pixels[set].ink, 0x5);
+        assert_eq!(video.pixels[set].ink, 0x5);
         // A clear bit leaves the pixel untouched.
         let clear = buf_index(100 + 14);
-        assert_eq!(pixels[clear].flags, PixelFlags::EMPTY);
-        assert_eq!(pixels[clear].ink, 0);
+        assert_eq!(video.pixels[clear].flags, PixelFlags::EMPTY);
+        assert_eq!(video.pixels[clear].ink, 0);
     }
 
     #[test]
     fn draw_sprite_inner_picks_flags_and_colour_per_bit() {
-        let mut pixels = scratch();
+        let mut video = scratch();
         let mut line = [0u16; 16];
         line[0] = 0b01; // bit 0 set on raster line 0
-        video_draw_sprite_inner(&mut pixels, 100, &line, 0x1, 0x7);
+        video.draw_sprite_inner(100, &line, 0x1, 0x7);
 
         // Set bit: flags = the bit value (B_LEVEL), ink colour.
         let set = buf_index(100 + 15);
-        assert_eq!(pixels[set].flags, PixelFlags::LEVEL);
-        assert_eq!(pixels[set].ink, 0x7);
+        assert_eq!(video.pixels[set].flags, PixelFlags::LEVEL);
+        assert_eq!(video.pixels[set].ink, 0x7);
         // Clear bit: flags cleared, paper colour.
         let clear = buf_index(100 + 14);
-        assert_eq!(pixels[clear].flags, PixelFlags::EMPTY);
-        assert_eq!(pixels[clear].ink, 0x1);
+        assert_eq!(video.pixels[clear].flags, PixelFlags::EMPTY);
+        assert_eq!(video.pixels[clear].ink, 0x1);
     }
 }

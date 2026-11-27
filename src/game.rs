@@ -1,18 +1,16 @@
 use crate::audio::{MusicScore, Sfx, audio_music, audio_music_clock, audio_play, audio_sfx};
-use crate::levels::{level_dir, level_drawer, level_set_border, level_ticker};
+use crate::levels::{LevelsFx, level_dir, level_drawer, level_set_border, level_ticker};
 use crate::misc::Timer;
 use crate::rng::GlibcRand;
 use crate::rope;
-use crate::video::{
-    video_cycle_colours, video_pixel_ink_fill, video_pixel_paper_fill, video_write_large,
-};
+use crate::video::Video;
 
 use crate::common::{Key, WIDTH};
 
 use crate::cheat::{CheatHandler, cheat_code_entry, cheat_handler, cheat_level_select};
 use crate::codes::CodesState;
 use crate::dispatch::{Dispatch, GameOverPhase, GamePhase, Pending, Screen, TitlePhase};
-use crate::game_main::{TICKRATE, system_border};
+use crate::game_main::TICKRATE;
 use crate::gameover::GameOverFx;
 use crate::levels::level_init;
 use crate::loader::LoaderFx;
@@ -165,6 +163,13 @@ pub(crate) struct Game {
     pub(crate) miner_fx: MinerFx,
     pub(crate) robots: RobotsState,
     pub(crate) rope: RopeState,
+    // Phase 7d: the level state (a full copy of all 60 rooms), boxed so a
+    // by-value Game on a test thread's 2 MiB stack stays safe.
+    pub(crate) levels: Box<LevelsFx>,
+    // Phase 8: the video state (pixel buffer, text ink, palette-index
+    // framebuffer, border) - formerly the VIDEO_PIXEL/TEXT_INK statics in
+    // video.rs and FRAMEBUFFER/BORDER_INDEX in game_main.rs.
+    pub(crate) video: Video,
 }
 
 impl Game {
@@ -207,6 +212,8 @@ impl Game {
             miner_fx: MinerFx::new(),
             robots: RobotsState::new(),
             rope: RopeState::new(),
+            levels: Box::new(LevelsFx::new()),
+            video: Video::new(),
         }
     }
 }
@@ -267,15 +274,16 @@ const LEVEL_BORDER: [i32; 60] = [
 // Runs exactly once as the Game(Init) phase's ticker: it sets up the room,
 // then moves the phase to Play (or PausedDrawOnce when paused).
 pub(crate) fn game_init_room(game: &mut Game) {
-    level_init(game.level);
+    level_init(game);
     robots_init(game);
     rope_init(game);
 
     let current_level = game.level;
 
-    // system_border(levelBorder[gameLevel])
+    // game.video.set_border(levelBorder[gameLevel])
     let border_value = LEVEL_BORDER[usize::try_from(current_level).expect("level 0..59")];
-    system_border(u8::try_from(border_value).expect("border palette index"));
+    game.video
+        .set_border(u8::try_from(border_value).expect("border palette index"));
 
     miner_save(game);
 
@@ -337,7 +345,8 @@ pub(crate) fn game_pause(game: &mut Game, paused: bool) {
             game_draw_status(game);
             let level = game.level;
             let border_value = LEVEL_BORDER[usize::try_from(level).expect("level 0..59")];
-            system_border(u8::try_from(border_value).expect("border palette index"));
+            game.video
+                .set_border(u8::try_from(border_value).expect("border palette index"));
         }
     }
 }
@@ -370,7 +379,7 @@ pub(crate) fn do_game_drawer(game: &mut Game) {
     // Matches the C original's DoGameDrawer order: level and robots (including
     // the flushing toilet) are drawn in GM_TOILET mode; only miner/rope/clock
     // are skipped, so Willy visibly disappears into the toilet during the flush.
-    level_drawer(game.flash);
+    level_drawer(game);
     robots_drawer(game);
 
     if game.music {
@@ -417,7 +426,7 @@ pub(crate) fn do_draw_clock(game: &mut Game) {
         text[CLOCK_HOUR_TENS_SLOT] = (score_clock.hour / 10) + b'0';
     }
 
-    video_write_large(
+    game.video.write_large(
         WIDTH - 60,
         i32::try_from(STATUS).expect("STATUS row fits i32"),
         &text[..],
@@ -437,8 +446,8 @@ pub(crate) fn do_pause_ticker(game: &mut Game) {
 
 pub(crate) fn do_pause_drawer(game: &mut Game) {
     if game.pause_anim == PAUSE_ANIM_WRAP {
-        level_set_border();
-        video_cycle_colours();
+        level_set_border(game);
+        game.video.cycle_colours();
     }
 }
 
@@ -481,10 +490,10 @@ pub(crate) fn game_cheat_enabled(game: &mut Game) {
         game.dispatch
             .set_screen(Screen::Game(GamePhase::PauseCheat));
 
-        // game_draw_status(); system_border(levelBorder[gameLevel])
+        // game_draw_status(); game.video.set_border(levelBorder[gameLevel])
         game_draw_status(game);
         let level = game.level;
-        system_border(
+        game.video.set_border(
             u8::try_from(LEVEL_BORDER[usize::try_from(level).expect("level 0..59")])
                 .expect("border palette index"),
         );
@@ -493,8 +502,8 @@ pub(crate) fn game_cheat_enabled(game: &mut Game) {
     // cheatEnabled = 1
     game.cheat_enabled = true;
 
-    // robots_draw_cheat()
-    robots_draw_cheat();
+    // robots_draw_cheat(&mut game.video)
+    robots_draw_cheat(&mut game.video);
 }
 
 pub(crate) fn game_change_level(game: &mut Game, dir: Direction) {
@@ -587,7 +596,7 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
     }
 
     // Tick level and robots.
-    level_ticker();
+    level_ticker(&mut game.levels);
     robots_ticker(game);
 
     // GM_TOILET mode: return to title after timeout
@@ -680,13 +689,14 @@ pub(crate) fn clock_ticker(game: &mut Game) {
     game.clock_redraw = true;
 }
 
-pub(crate) fn game_draw_lives(game: &Game) {
+pub(crate) fn game_draw_lives(game: &mut Game) {
     let lives = usize::try_from(game.lives).expect("lives >= 0 at draw");
 
     for (l, &ink) in LIFE_INK.iter().enumerate().take(lives) {
         let pos = LIVES + l * 16;
         // Upstream a53b948: lives animate with musicClock >> 4, as in the original.
         miner_draw_sprite(
+            &mut game.video,
             i32::try_from(pos).expect("lives row position fits i32"),
             0x0,
             ink,
@@ -696,18 +706,18 @@ pub(crate) fn game_draw_lives(game: &Game) {
 }
 
 pub(crate) fn game_draw_status(game: &mut Game) {
-    // video_pixel_paper_fill(128 * WIDTH, 64 * WIDTH, 0x0);
-    video_pixel_paper_fill(128 * WIDTH, 64 * WIDTH, 0x0);
+    // game.video.pixel_paper_fill(128 * WIDTH, 64 * WIDTH, 0x0);
+    game.video.pixel_paper_fill(128 * WIDTH, 64 * WIDTH, 0x0);
 
-    // video_pixel_ink_fill(129 * WIDTH, 8 * WIDTH, 0x6);
-    video_pixel_ink_fill(129 * WIDTH, 8 * WIDTH, 0x6);
+    // game.video.pixel_ink_fill(129 * WIDTH, 8 * WIDTH, 0x6);
+    game.video.pixel_ink_fill(129 * WIDTH, 8 * WIDTH, 0x6);
 
-    // video_write_large(4, STATUS, "\x1\x0\x2\x1" "I" "\x2\x2" "t" "\x2\x3" "e" "\x2\x4" "m" "\x2\x5" "s");
+    // game.video.write_large(4, STATUS, "\x1\x0\x2\x1" "I" "\x2\x2" "t" "\x2\x3" "e" "\x2\x4" "m" "\x2\x5" "s");
     // Using vec! for the byte string as requested
     let items_label: Vec<u8> = vec![
         0x1, 0x0, 0x2, 0x1, b'I', 0x2, 0x2, b't', 0x2, 0x3, b'e', 0x2, 0x4, b'm', 0x2, 0x5, b's', 0,
     ];
-    video_write_large(
+    game.video.write_large(
         4,
         i32::try_from(STATUS).expect("STATUS row fits i32"),
         &items_label[..],
@@ -726,7 +736,7 @@ pub(crate) fn game_draw_status(game: &mut Game) {
         items_text[ITEMS_TENS_SLOT] = (score_items / 10) + b'0';
     }
 
-    video_write_large(
+    game.video.write_large(
         6 * 8 + 4,
         i32::try_from(STATUS).expect("STATUS row fits i32"),
         &items_text[..],

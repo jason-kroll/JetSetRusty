@@ -38,10 +38,10 @@ use crate::common::{HEIGHT, WIDTH};
 use crate::dispatch::{GamePhase, Screen};
 use crate::game::{Game, GameMode};
 use crate::game_main::{
-    SAMPLERATE, TICKRATE, border_index, game_frame, game_running, map_keycode, set_replay_held,
-    set_replay_mode, with_framebuffer,
+    SAMPLERATE, TICKRATE, game_frame, game_running, map_keycode, set_replay_held, set_replay_mode,
 };
 use crate::misc::{Timer, VIDEO_COLOUR, timer_set};
+use crate::video::Video;
 // SDL3's SDLK_* constants (SDL_Keycode, a u32 newtype); letters and digits
 // are still their ASCII codes, so script key names map exactly as before.
 use sdl3::sys::keycode as K;
@@ -166,9 +166,9 @@ fn fnv1a(hash: &mut u64, bytes: &[u8]) {
 }
 const FNV_OFFSET: u64 = 0xcbf29ce484222325;
 
-fn write_ppm(path: &str) -> std::io::Result<()> {
+fn write_ppm(path: &str, video: &Video) -> std::io::Result<()> {
     let mut out = format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
-    with_framebuffer(|fb| {
+    video.with_framebuffer(|fb| {
         for &index in fb {
             let c = &VIDEO_COLOUR[usize::from(index)];
             out.extend_from_slice(&[c.r, c.g, c.b]);
@@ -278,17 +278,17 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
         }
 
         let mut video_hash = FNV_OFFSET;
-        with_framebuffer(|fb| fnv1a(&mut video_hash, fb));
+        game.video.with_framebuffer(|fb| fnv1a(&mut video_hash, fb));
         fnv1a(
             &mut video_hash,
-            &[u8::try_from(border_index()).expect("palette index fits u8")],
+            &[u8::try_from(game.video.border_index()).expect("palette index fits u8")],
         );
 
         if writeln!(out, "{frame:06} {video_hash:016x} {audio_hash:016x}").is_err() {
             return ExitCode::from(1);
         }
         for (_, dump_path) in dumps.iter().filter(|(f, _)| *f == frame) {
-            if let Err(e) = write_ppm(dump_path) {
+            if let Err(e) = write_ppm(dump_path, &game.video) {
                 eprintln!("replay: {dump_path}: {e}");
                 return ExitCode::from(1);
             }
