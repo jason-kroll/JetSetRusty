@@ -11,7 +11,11 @@ Read it first when judging whether a proposed change is worth making.
 
 ## Open
 
-None. New work (for example deeper per-room golden coverage beyond the
+| Document | State |
+|---|---|
+| [METHODS.md](METHODS.md) | **Open** (roadmap step 3, written at `c6281bf`, reviewed): convert free fns taking `&mut Game` into methods on the owning types, phases M1-M6 plus docs. |
+
+New work (for example deeper per-room golden coverage beyond the
 left-edge sweeps) needs a new plan document, not the reopening of a
 COMPLETE one.
 

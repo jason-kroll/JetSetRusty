@@ -12,7 +12,7 @@
 
 use crate::audio::{Sfx, audio_sfx};
 use crate::common::WIDTH;
-use crate::game::{Game, GameMode, LIVES, MASTERBEDROOM, Miner};
+use crate::game::{LIVES, MASTERBEDROOM, Miner};
 use crate::video::Video;
 
 // C `POS(x, y)`: tile column x, pixel row y → videoPixel buffer offset.
@@ -1349,19 +1349,43 @@ fn do_draw_arrow(video: &mut Video, robot: &Robot) {
 
 // --- Entry points (called from game.rs / title.rs) ---------------------------
 
-pub(crate) fn robots_ticker(game: &mut Game) {
-    // One load per tick: nothing inside the loop writes clock_ticks (the
-    // clock writes in do_game_ticker run after robots_ticker returns), so
-    // this is unobservable versus loading inside each Maria step.
-    let clock_ticks = game.clock_ticks;
-    for robot in game.robots.this.iter_mut() {
-        robot.step(&game.miner, clock_ticks);
+impl RobotsState {
+    // C: Robots_Ticker. One load per tick: nothing inside the loop writes
+    // clock_ticks (the clock writes in do_game_ticker run after this
+    // returns), so this is unobservable versus loading inside each step.
+    pub(crate) fn ticker(&mut self, miner: &Miner, clock_ticks: i32) {
+        for robot in self.this.iter_mut() {
+            robot.step(miner, clock_ticks);
+        }
     }
-}
 
-pub(crate) fn robots_drawer(game: &mut Game) {
-    for robot in game.robots.this.iter() {
-        robot.draw(&mut game.video);
+    // C: Robots_Drawer
+    pub(crate) fn drawer(&mut self, video: &mut Video) {
+        for robot in self.this.iter() {
+            robot.draw(video);
+        }
+    }
+
+    // C: Robots_Init
+    pub(crate) fn init(&mut self, level: i32, maria_done: bool) {
+        self.this = robots_for(level, maria_done);
+    }
+
+    // C: Robots_Flush (the Bathroom's toilet switches to its running frames)
+    pub(crate) fn flush(&mut self) {
+        self.this[1].anim = FrameAnim {
+            toggle: 0, // slow down the animation
+            index: 2,
+            mask: 0b011,
+        };
+    }
+
+    // C: Robots_DrawCheat - draws Maria's two colour layers next to the
+    // lives; touches no robot state, only static gfx, so an associated fn.
+    pub(crate) fn draw_cheat(video: &mut Video) {
+        let pos = i32::try_from(LIVES).expect("LIVES fits i32") + WIDTH - 24;
+        video.draw_robot(pos, &ROBOT_GFX[43][0], 0x7);
+        video.draw_robot(pos, &ROBOT_GFX[44][0], 0x5);
     }
 }
 
@@ -1376,28 +1400,6 @@ fn robots_for(level: i32, maria_done: bool) -> [Robot; 8] {
         }
     }
     robots
-}
-
-pub(crate) fn robots_init(game: &mut Game) {
-    let level = game.level;
-    let maria_done = game.mode == GameMode::Maria;
-    game.robots.this = robots_for(level, maria_done);
-}
-
-pub(crate) fn robots_flush(game: &mut Game) {
-    // The Bathroom's toilet (slot 1) switches to its running frames (2 & 3).
-    game.robots.this[1].anim = FrameAnim {
-        toggle: 0, // slow down the animation
-        index: 2,
-        mask: 0b011,
-    };
-}
-
-pub(crate) fn robots_draw_cheat(video: &mut Video) {
-    // Maria's two colour layers, drawn next to the lives in the status area.
-    let pos = i32::try_from(LIVES).expect("LIVES fits i32") + WIDTH - 24;
-    video.draw_robot(pos, &ROBOT_GFX[43][0], 0x7);
-    video.draw_robot(pos, &ROBOT_GFX[44][0], 0x5);
 }
 
 #[cfg(test)]

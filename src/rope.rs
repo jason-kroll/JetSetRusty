@@ -1,9 +1,10 @@
 // Port of rope.c — the rope swing physics and rendering.
 use crate::common::WIDTH;
 use crate::game::{
-    COLDSTORE, Direction, Facing, Game, ONTHEROOF, QUIRKAFLEEG, SWIMMINGPOOL, THEBEACH,
+    COLDSTORE, Direction, Facing, Miner, ONTHEROOF, QUIRKAFLEEG, SWIMMINGPOOL, THEBEACH,
 };
 use crate::levels::level_dir;
+use crate::video::Video;
 
 const ROPE_SEGS: i32 = 33;
 
@@ -176,58 +177,71 @@ impl RopeState {
     }
 }
 
-/// Tick the rope if the current room has one (called from the game ticker).
-pub(crate) fn rope_tick(game: &mut Game) {
-    if game.rope.active {
-        do_rope_ticker(game);
+impl RopeState {
+    /// Tick the rope if the current room has one (called from the game
+    /// ticker).
+    // C: Rope_Ticker
+    pub(crate) fn tick(&mut self) {
+        if !self.active {
+            return;
+        }
+        let dir = self.dir;
+        let side = self.side;
+        let step = dir.step_sign(side) * 2;
+
+        let new_pos = self.pos + step;
+        self.pos = new_pos;
+
+        if new_pos < 16 {
+            self.pos = new_pos + step;
+        } else if new_pos == 54 {
+            self.dir = dir.opposite();
+        }
     }
-}
 
-/// Draw the rope if the current room has one (called from the game drawer,
-/// which owns the Game).
-pub(crate) fn rope_draw(game: &mut Game) {
-    if game.rope.active {
-        do_rope_drawer(game);
-    }
-}
+    /// Draw the rope if the current room has one (called from the game
+    /// drawer, which owns the Game).
+    // C: Rope_Drawer
+    pub(crate) fn draw(
+        &mut self,
+        miner: &mut Miner,
+        willy_rope: &mut i32,
+        video: &mut Video,
+        level: i32,
+    ) {
+        if !self.active {
+            return;
+        }
+        let data_idx = usize::try_from(self.pos).expect("rope pos >= 0");
+        let ink = self.ink;
 
-// ----------------------------------------------------------------------------
-// Internal implementation
-// ----------------------------------------------------------------------------
-
-fn do_rope_drawer(game: &mut Game) {
-    let rope = &mut game.rope;
-    {
-        let data_idx = usize::try_from(rope.pos).expect("rope pos >= 0");
-        let ink = rope.ink;
-
-        let mut x = rope.x * 8;
+        let mut x = self.x * 8;
         let mut y: i32 = 0;
 
-        game.video.draw_rope_seg(x, ink);
+        video.draw_rope_seg(x, ink);
 
-        if rope.pos == 0 {
-            rope.side = !rope.side;
+        if self.pos == 0 {
+            self.side = !self.side;
         }
 
         for (seg, data) in (1..ROPE_SEGS).zip(ROPE_DATA.iter().skip(data_idx)) {
             y += data.y;
-            // C: ROPE_MOVE[side] — segments offset against side's bit
+            // C: ROPE_MOVE[side] - segments offset against side's bit
             // (false = old 0 = -1, true = old 1 = +1).
-            x -= data.x * if rope.side { 1 } else { -1 };
+            x -= data.x * if self.side { 1 } else { -1 };
 
             let pos = y * WIDTH + x;
 
             // Check for Willy collision
-            let willy_rope_zero = game.miner_willy_rope == 0;
-            if willy_rope_zero && game.video.has_willy_at(pos) {
-                game.miner_willy_rope = seg;
-                rope.hold = true;
+            let willy_rope_zero = *willy_rope == 0;
+            if willy_rope_zero && video.has_willy_at(pos) {
+                *willy_rope = seg;
+                self.hold = true;
             }
 
             // Handle Willy position if holding rope
-            let willy_on_rope = game.miner_willy_rope == seg;
-            if willy_on_rope && rope.hold {
+            let willy_on_rope = *willy_rope == seg;
+            if willy_on_rope && self.hold {
                 let willy_x = x & 248;
                 let willy_y = y - 8;
 
@@ -239,84 +253,70 @@ fn do_rope_drawer(game: &mut Game) {
                     if (x & 2) != 0 { 3 } else { 2 }
                 };
 
-                game.miner.x = if frame < 2 { willy_x } else { willy_x - 8 };
-                game.miner.y = willy_y;
-                game.miner.frame = frame;
-                game.miner.tile = game.miner.y / 8 * 32 + game.miner.x / 8;
-                game.miner.align = 4;
+                miner.x = if frame < 2 { willy_x } else { willy_x - 8 };
+                miner.y = willy_y;
+                miner.frame = frame;
+                miner.tile = miner.y / 8 * 32 + miner.x / 8;
+                miner.align = 4;
             }
 
-            game.video.draw_rope_seg_inner(pos, ink);
+            video.draw_rope_seg_inner(pos, ink);
         }
 
         // Handle negative minerWillyRope
-        if game.miner_willy_rope < 0 {
-            game.miner_willy_rope += 1;
-            rope.hold = false;
+        if *willy_rope < 0 {
+            *willy_rope += 1;
+            self.hold = false;
             return;
         }
 
         // Handle rope movement when holding
-        if rope.hold {
-            let willy_moving = game.miner.moving;
+        if self.hold {
+            let willy_moving = miner.moving;
             if willy_moving {
-                let dir = rope.dir;
+                let dir = self.dir;
                 // C: ROPE_MOVE[dir ^ willy_dir] with willy_dir = D_LEFT as 0/1.
-                let willy_left = game.miner.dir == Facing::Left;
-                let current_rope = game.miner_willy_rope;
+                let willy_left = miner.dir == Facing::Left;
+                let current_rope = *willy_rope;
                 let seg = current_rope + dir.step_sign(willy_left);
 
-                let level_dir = level_dir(game.level, Direction::Above);
+                let level_dir = level_dir(level, Direction::Above);
                 let adjusted_seg = if level_dir == 0 && seg < 15 { 15 } else { seg };
 
                 if adjusted_seg < ROPE_SEGS {
-                    game.miner_willy_rope = adjusted_seg;
+                    *willy_rope = adjusted_seg;
                     return;
                 }
 
-                game.miner_willy_rope = -16;
-                game.miner.y &= 124;
-                game.miner.air = 0;
+                *willy_rope = -16;
+                miner.y &= 124;
+                miner.air = 0;
             }
         }
     }
 }
 
-fn do_rope_ticker(game: &mut Game) {
-    let rope = &mut game.rope;
-    let dir = rope.dir;
-    let side = rope.side;
-    let step = dir.step_sign(side) * 2;
+// C: Rope_Init
+impl RopeState {
+    pub(crate) fn init(&mut self, level: i32) {
+        let (x, ink) = match level {
+            QUIRKAFLEEG => (16, 6),
+            ONTHEROOF => (16, 4),
+            COLDSTORE => (16, 6),
+            SWIMMINGPOOL => (16, 7),
+            THEBEACH => (14, 5),
+            _ => {
+                self.active = false;
+                return;
+            }
+        };
 
-    let new_pos = rope.pos + step;
-    rope.pos = new_pos;
-
-    if new_pos < 16 {
-        rope.pos = new_pos + step;
-    } else if new_pos == 54 {
-        rope.dir = dir.opposite();
+        self.x = x;
+        self.ink = ink;
+        self.dir = SwingDir::Left; // C: ropeDir = 0
+        self.pos = 34;
+        self.side = false;
+        self.hold = false;
+        self.active = true;
     }
-}
-
-pub(crate) fn rope_init(game: &mut Game) {
-    let (x, ink) = match game.level {
-        QUIRKAFLEEG => (16, 6),
-        ONTHEROOF => (16, 4),
-        COLDSTORE => (16, 6),
-        SWIMMINGPOOL => (16, 7),
-        THEBEACH => (14, 5),
-        _ => {
-            game.rope.active = false;
-            return;
-        }
-    };
-
-    let rope = &mut game.rope;
-    rope.x = x;
-    rope.ink = ink;
-    rope.dir = SwingDir::Left; // C: ropeDir = 0
-    rope.pos = 34;
-    rope.side = false;
-    rope.hold = false;
-    rope.active = true;
 }

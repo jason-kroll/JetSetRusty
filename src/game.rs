@@ -2,7 +2,6 @@ use crate::audio::{MusicScore, Sfx, audio_music, audio_music_clock, audio_play, 
 use crate::levels::{LevelsFx, level_dir, level_drawer, level_set_border, level_ticker};
 use crate::misc::Timer;
 use crate::rng::GlibcRand;
-use crate::rope;
 use crate::video::Video;
 
 use crate::common::{Key, WIDTH};
@@ -19,10 +18,8 @@ use crate::miner::{
     miner_ticker,
 };
 use crate::misc::{timer_set, timer_update};
-use crate::robots::{
-    RobotsState, robots_draw_cheat, robots_drawer, robots_flush, robots_init, robots_ticker,
-};
-use crate::rope::{RopeState, rope_init};
+use crate::robots::RobotsState;
+use crate::rope::RopeState;
 use crate::title::TitleFx;
 
 // Public constants (from state.h)
@@ -275,8 +272,8 @@ const LEVEL_BORDER: [i32; 60] = [
 // then moves the phase to Play (or PausedDrawOnce when paused).
 pub(crate) fn game_init_room(game: &mut Game) {
     level_init(game);
-    robots_init(game);
-    rope_init(game);
+    game.robots.init(game.level, game.mode == GameMode::Maria);
+    game.rope.init(game.level);
 
     let current_level = game.level;
 
@@ -380,7 +377,7 @@ pub(crate) fn do_game_drawer(game: &mut Game) {
     // the flushing toilet) are drawn in GM_TOILET mode; only miner/rope/clock
     // are skipped, so Willy visibly disappears into the toilet during the flush.
     level_drawer(game);
-    robots_drawer(game);
+    game.robots.drawer(&mut game.video);
 
     if game.music {
         game_draw_lives(game);
@@ -393,7 +390,12 @@ pub(crate) fn do_game_drawer(game: &mut Game) {
     // Miner and rope draw passes read game.miner directly now (Phase 5:
     // the miner is a plain field, no lock).
     miner_drawer(game);
-    rope::rope_draw(game);
+    game.rope.draw(
+        &mut game.miner,
+        &mut game.miner_willy_rope,
+        &mut game.video,
+        game.level,
+    );
 
     if game.clock_redraw {
         do_draw_clock(game);
@@ -503,7 +505,7 @@ pub(crate) fn game_cheat_enabled(game: &mut Game) {
     game.cheat_enabled = true;
 
     // robots_draw_cheat(&mut game.video)
-    robots_draw_cheat(&mut game.video);
+    RobotsState::draw_cheat(&mut game.video);
 }
 
 pub(crate) fn game_change_level(game: &mut Game, dir: Direction) {
@@ -597,7 +599,7 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
 
     // Tick level and robots.
     level_ticker(&mut game.levels);
-    robots_ticker(game);
+    game.robots.ticker(&game.miner, game.clock_ticks);
 
     // GM_TOILET mode: return to title after timeout
     if game.mode == GameMode::Toilet {
@@ -619,7 +621,7 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
 
         if game.miner.x == 224 && game.level == THEBATHROOM {
             game.mode = GameMode::Toilet;
-            robots_flush(game);
+            game.robots.flush();
             game.clock_ticks = 0;
         }
         return;
@@ -635,7 +637,7 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
     }
 
     // Tick rope
-    rope::rope_tick(game);
+    game.rope.tick();
 
     // Tick clock
     clock_ticker(game);
