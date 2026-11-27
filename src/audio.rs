@@ -1,7 +1,7 @@
 use crate::common::TICKRATE;
 use crate::misc::{Timer, timer_set, timer_update};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 // from misc.h
 pub(crate) const SAMPLERATE: i32 = 22050;
@@ -104,8 +104,8 @@ struct Channel {
 }
 
 /// What an SFX slot does when its clock fires. Was fn-pointer slots; the
-/// handlers take &mut AudioState because
-/// audio_output calls them while holding the single AUDIO_STATE guard
+/// handlers take &mut Mixer because
+/// audio_output calls them while holding the single MIXER guard
 /// (std Mutex is not reentrant) — no global CUR_SFX handoff needed beyond
 /// the cur_sfx slot index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,7 +117,7 @@ enum SfxHandler {
 }
 
 impl SfxHandler {
-    fn run(self, s: &mut AudioState) {
+    fn run(self, s: &mut Mixer) {
         match self {
             SfxHandler::Off => sfx_off(s),
             SfxHandler::On => sfx_on(s),
@@ -131,7 +131,7 @@ impl SfxHandler {
 struct SfxInfo {
     pitch_table: Sfx, // which SFX_PITCH row
     pitch_idx: usize, // current position within that row
-    channel: usize,   // index into AudioState.channels
+    channel: usize,   // index into Mixer.channels
     length: i32,
     clock: i32,
     handler: Option<SfxHandler>,
@@ -254,21 +254,22 @@ static SFX_PITCH: [&[i32]; 6] = [
 // position is a parameter of audio_sfx/audio_willy_sfx (C's audioPanX global
 // was always set immediately before the call that read it).
 
-static AUDIO_MUSIC_PLAYING: AtomicBool = AtomicBool::new(false); // MUS_STOP
+static MUSIC_PLAYING: AtomicBool = AtomicBool::new(false); // MUS_STOP
+// Mirror of Mixer::music_clock, published for game-code reads (the lives
+// icons animate with music_clock >> 4). Written wherever the field changes:
+// music_reset (apply) and render_frame (the per-tick increment).
+static MUSIC_CLOCK: AtomicI32 = AtomicI32::new(0);
 
 pub(crate) fn audio_music_playing() -> bool {
-    AUDIO_MUSIC_PLAYING.load(Ordering::Relaxed)
+    MUSIC_PLAYING.load(Ordering::Relaxed)
 }
 
 // Upstream a53b948 animates the lives icons with musicClock >> 4.
 pub(crate) fn audio_music_clock() -> i32 {
-    AUDIO_STATE
-        .lock()
-        .expect("AUDIO_STATE lock poisoned")
-        .music_clock
+    MUSIC_CLOCK.load(Ordering::Relaxed)
 }
 
-struct AudioState {
+struct Mixer {
     channels: [Channel; NCHANNELS],
     sfx: [SfxInfo; NSFX],
     // Index of the sfx slot being processed by the SFX handler functions below.
@@ -288,9 +289,9 @@ struct AudioState {
     timer_music: Timer,
 }
 
-static AUDIO_STATE: Mutex<AudioState> = Mutex::new(AudioState::new());
+static MIXER: Mutex<Mixer> = Mutex::new(Mixer::new());
 
-impl AudioState {
+impl Mixer {
     const fn new() -> Self {
         const fn channel(volume: i32) -> Channel {
             Channel {
@@ -312,7 +313,7 @@ impl AudioState {
                 play: None,
             }
         }
-        AudioState {
+        Mixer {
             channels: [
                 channel(0),
                 channel(0),
@@ -354,10 +355,10 @@ impl AudioState {
 
 // ---- SFX handlers -------------------------------------------------------------
 // Stored in SfxInfo.handler/play as SfxHandler variants; audio_output calls
-// them via SfxHandler::run while holding the AUDIO_STATE lock.
-// AudioState.cur_sfx selects the slot they operate on.
+// them via SfxHandler::run while holding the MIXER lock.
+// Mixer.cur_sfx selects the slot they operate on.
 
-fn sfx_off(s: &mut AudioState) {
+fn sfx_off(s: &mut Mixer) {
     let i = s.cur_sfx;
     s.sfx[i].handler = None;
     let ch = s.sfx[i].channel;
@@ -366,7 +367,7 @@ fn sfx_off(s: &mut AudioState) {
     s.channels[ch].right[2] = 0;
 }
 
-fn sfx_play(s: &mut AudioState) {
+fn sfx_play(s: &mut Mixer) {
     let i = s.cur_sfx;
     let pitch = usize::try_from(SFX_PITCH[s.sfx[i].pitch_table.pitch_row()][s.sfx[i].pitch_idx])
         .expect("pitch >= 0");
@@ -381,7 +382,7 @@ fn sfx_play(s: &mut AudioState) {
     s.sfx[i].handler = Some(SfxHandler::Off);
 }
 
-fn sfx_willy(s: &mut AudioState) {
+fn sfx_willy(s: &mut Mixer) {
     let i = s.cur_sfx;
     let ch = s.sfx[i].channel;
     s.channels[ch].on = true;
@@ -390,7 +391,7 @@ fn sfx_willy(s: &mut AudioState) {
     s.sfx[i].handler = Some(SfxHandler::Off);
 }
 
-fn sfx_on(s: &mut AudioState) {
+fn sfx_on(s: &mut Mixer) {
     let i = s.cur_sfx;
     let ch = s.sfx[i].channel;
     s.channels[ch].on = true;
@@ -417,7 +418,7 @@ fn channel_pan(ch: &mut Channel, pan: usize) {
     channel_stereo(ch, p, 256 - p);
 }
 
-fn music_reset(s: &mut AudioState) {
+fn music_reset(s: &mut Mixer) {
     for &ch_idx in MUSIC_CH.iter() {
         let ch = &mut s.channels[ch_idx];
         ch.on = false;
@@ -428,40 +429,125 @@ fn music_reset(s: &mut AudioState) {
     s.cur_music_idx = 0;
     s.music_delta = 0;
     s.music_clock = 0;
+    MUSIC_CLOCK.store(0, Ordering::Relaxed);
 }
 
 // EV_NOTE_OFF: silence one score channel
-fn music_note_off(s: &mut AudioState, ch: usize) {
+fn music_note_off(s: &mut Mixer, ch: usize) {
     let channel = &mut s.channels[MUSIC_CH[ch]];
     channel.on = false;
     channel.left[2] = 0;
     channel.right[2] = 0;
 }
 
+// ---- commands ---------------------------------------------------------------
+
+/// One mixer command, sent by game code and applied by Mixer::apply.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum AudioCommand {
+    Play(bool),
+    Music(MusicScore, bool),
+    Sfx(Sfx, i32),
+    WillySfx { note: i32, length: i32, pan: i32 },
+    ReduceMusicSpeed,
+}
+
+impl Mixer {
+    pub(crate) fn apply(&mut self, cmd: AudioCommand) {
+        match cmd {
+            AudioCommand::Play(playing) => {
+                MUSIC_PLAYING.store(playing, Ordering::Relaxed);
+                self.music_channels = if playing { NCHANNELS } else { NSFX };
+            }
+            AudioCommand::Music(music, playing) => {
+                self.music_index = music;
+                music_reset(self);
+                self.music_pitch = 0;
+                self.music_tempo = TICKRATE;
+
+                self.sfx[0].handler = None;
+                self.sfx[1].handler = None;
+                self.sfx[2].handler = None;
+
+                self.samples_music = 0;
+                timer_set(&mut self.timer_music, SAMPLERATE, TICKRATE);
+
+                // today's audio_music ends with the audio_play(playing) half
+                self.apply(AudioCommand::Play(playing));
+            }
+            AudioCommand::Sfx(sfx, pan) => {
+                let target_slot = if sfx == Sfx::Gameover || sfx == Sfx::Die {
+                    // Schedule channels 0 and 1 to stop; don't call immediately.
+                    self.sfx[0].handler = Some(SfxHandler::Off);
+                    self.sfx[1].handler = Some(SfxHandler::Off);
+                    2
+                } else if sfx == Sfx::Arrow {
+                    2
+                } else {
+                    1
+                };
+
+                match sfx {
+                    Sfx::Item => begin_sfx(self, 1, Sfx::Item, 1, |ch| {
+                        channel_pan(ch, usize::try_from(pan).expect("pan >= 0"));
+                    }),
+                    Sfx::Arrow => begin_sfx(self, 2, Sfx::Arrow, 1, |ch| {
+                        channel_stereo(ch, 256 - pan, pan);
+                    }),
+                    Sfx::Die => begin_sfx(self, 2, Sfx::Die, 1, |ch| {
+                        channel_pan(ch, usize::try_from(pan).expect("pan >= 0"));
+                    }),
+                    Sfx::Gameover => begin_sfx(self, 2, Sfx::Gameover, 2, |ch| {
+                        channel_stereo(ch, 256, -256);
+                    }),
+                    _ => {}
+                }
+
+                self.sfx[target_slot].handler = Some(SfxHandler::On);
+                self.sfx[target_slot].clock = self.sfx_clock;
+            }
+            AudioCommand::WillySfx { note, length, pan } => {
+                let ch = self.sfx[0].channel;
+                self.channels[ch].frequency =
+                    FREQUENCY_TABLE[usize::try_from(note).expect("note >= 0")];
+                self.sfx[0].clock = self.sfx_clock;
+                channel_pan(
+                    &mut self.channels[ch],
+                    usize::try_from(pan).expect("pan >= 0"),
+                );
+                self.sfx[0].length = length;
+                self.sfx[0].handler = Some(SfxHandler::Willy);
+            }
+            AudioCommand::ReduceMusicSpeed => {
+                self.music_pitch -= 1;
+                self.music_tempo -= 6;
+                let tempo = self.music_tempo;
+                timer_set(&mut self.timer_music, SAMPLERATE, tempo);
+            }
+        }
+    }
+}
+
 // ---- public API -------------------------------------------------------------
 
 pub(crate) fn audio_reduce_music_speed() {
-    let mut s = AUDIO_STATE.lock().expect("AUDIO_STATE lock poisoned");
-    s.music_pitch -= 1;
-    s.music_tempo -= 6;
-    let tempo = s.music_tempo;
-    timer_set(&mut s.timer_music, SAMPLERATE, tempo);
+    MIXER
+        .lock()
+        .expect("MIXER lock poisoned")
+        .apply(AudioCommand::ReduceMusicSpeed);
 }
 
 pub(crate) fn audio_willy_sfx(note: i32, length: i32, pan: i32) {
-    let mut s = AUDIO_STATE.lock().expect("AUDIO_STATE lock poisoned");
-    let ch = s.sfx[0].channel;
-    s.channels[ch].frequency = FREQUENCY_TABLE[usize::try_from(note).expect("note >= 0")];
-    s.sfx[0].clock = s.sfx_clock;
-    channel_pan(&mut s.channels[ch], usize::try_from(pan).expect("pan >= 0"));
-    s.sfx[0].length = length;
-    s.sfx[0].handler = Some(SfxHandler::Willy);
+    MIXER
+        .lock()
+        .expect("MIXER lock poisoned")
+        .apply(AudioCommand::WillySfx { note, length, pan });
 }
 
 // Starts an SFX in the given slot: resets the pitch-row cursor, applies
 // the channel setup, then marks the slot playing.
 fn begin_sfx(
-    s: &mut AudioState,
+    s: &mut Mixer,
     slot: usize,
     table: Sfx,
     length: i32,
@@ -478,37 +564,10 @@ fn begin_sfx(
 /// Start a sound effect. `pan` is the stereo position (0 = left .. 256 =
 /// right; Willy's x for his sounds); Sfx::Gameover ignores it.
 pub(crate) fn audio_sfx(sfx: Sfx, pan: i32) {
-    let mut s = AUDIO_STATE.lock().expect("AUDIO_STATE lock poisoned");
-
-    let target_slot = if sfx == Sfx::Gameover || sfx == Sfx::Die {
-        // Schedule channels 0 and 1 to stop; don't call immediately.
-        s.sfx[0].handler = Some(SfxHandler::Off);
-        s.sfx[1].handler = Some(SfxHandler::Off);
-        2
-    } else if sfx == Sfx::Arrow {
-        2
-    } else {
-        1
-    };
-
-    match sfx {
-        Sfx::Item => begin_sfx(&mut s, 1, Sfx::Item, 1, |ch| {
-            channel_pan(ch, usize::try_from(pan).expect("pan >= 0"));
-        }),
-        Sfx::Arrow => begin_sfx(&mut s, 2, Sfx::Arrow, 1, |ch| {
-            channel_stereo(ch, 256 - pan, pan);
-        }),
-        Sfx::Die => begin_sfx(&mut s, 2, Sfx::Die, 1, |ch| {
-            channel_pan(ch, usize::try_from(pan).expect("pan >= 0"));
-        }),
-        Sfx::Gameover => begin_sfx(&mut s, 2, Sfx::Gameover, 2, |ch| {
-            channel_stereo(ch, 256, -256);
-        }),
-        _ => {}
-    }
-
-    s.sfx[target_slot].handler = Some(SfxHandler::On);
-    s.sfx[target_slot].clock = s.sfx_clock;
+    MIXER
+        .lock()
+        .expect("MIXER lock poisoned")
+        .apply(AudioCommand::Sfx(sfx, pan));
 }
 
 /// Fill an interleaved stereo output buffer, taking the mixer lock once for
@@ -519,137 +578,133 @@ pub(crate) fn audio_output(output: &mut [i16]) {
     let (frames, tail) = output.as_chunks_mut::<2>();
     tail.fill(0);
 
-    let mut s = AUDIO_STATE.lock().expect("AUDIO_STATE lock poisoned");
+    let mut s = MIXER.lock().expect("MIXER lock poisoned");
     for frame in frames {
-        audio_output_frame(&mut s, frame);
+        s.render_frame(frame);
     }
 }
 
-/// Mix one stereo frame. The caller holds the AUDIO_STATE lock for the whole
-/// output buffer, including all sequencer and SFX updates performed here.
-fn audio_output_frame(s: &mut AudioState, output: &mut [i16; 2]) {
-    if s.samples_music == 0 {
-        s.samples_music = timer_update(&mut s.timer_music);
+impl Mixer {
+    /// Mix one stereo frame. The caller holds the MIXER lock for the whole
+    /// output buffer, including all sequencer and SFX updates performed here.
+    fn render_frame(&mut self, output: &mut [i16; 2]) {
+        if self.samples_music == 0 {
+            self.samples_music = timer_update(&mut self.timer_music);
 
-        if audio_music_playing() {
-            if s.music_delta == s.music_clock {
-                // Process all events due this tick (time==0 events chain immediately).
-                loop {
-                    let data = MUSIC_SCORE[s.cur_music_table.score_row()][s.cur_music_idx];
-                    s.cur_music_idx += 1;
-                    let ch = usize::try_from(data & 0x0f).expect("4-bit channel mask");
+            if audio_music_playing() {
+                if self.music_delta == self.music_clock {
+                    // Process all events due this tick (time==0 events chain immediately).
+                    loop {
+                        let data =
+                            MUSIC_SCORE[self.cur_music_table.score_row()][self.cur_music_idx];
+                        self.cur_music_idx += 1;
+                        let ch = usize::try_from(data & 0x0f).expect("4-bit channel mask");
 
-                    match EventKind::from_nibble(data & 0xf0) {
-                        Some(EventKind::NoteOn) => {
-                            let note = i32::from(
-                                MUSIC_SCORE[s.cur_music_table.score_row()][s.cur_music_idx],
-                            ) + s.music_pitch;
-                            s.cur_music_idx += 1;
-                            s.channels[MUSIC_CH[ch]].frequency =
-                                FREQUENCY_TABLE[usize::try_from(note).expect("note >= 0")];
-                            s.channels[MUSIC_CH[ch]].on = true;
-                        }
-                        Some(EventKind::End) => {
-                            let playing = i32::from(
-                                MUSIC_SCORE[s.cur_music_table.score_row()][s.cur_music_idx],
-                            );
-                            AUDIO_MUSIC_PLAYING.store(playing != 0, Ordering::Relaxed);
-                            music_reset(s);
-                            // MUS_PLAY → time=0 → continue loop from top of reset score
-                            // MUS_STOP → time=1 → break
-                            if playing == i32::from(MUS_STOP) {
-                                break;
+                        match EventKind::from_nibble(data & 0xf0) {
+                            Some(EventKind::NoteOn) => {
+                                let note = i32::from(
+                                    MUSIC_SCORE[self.cur_music_table.score_row()]
+                                        [self.cur_music_idx],
+                                ) + self.music_pitch;
+                                self.cur_music_idx += 1;
+                                self.channels[MUSIC_CH[ch]].frequency =
+                                    FREQUENCY_TABLE[usize::try_from(note).expect("note >= 0")];
+                                self.channels[MUSIC_CH[ch]].on = true;
                             }
-                            continue;
+                            Some(EventKind::End) => {
+                                let playing = i32::from(
+                                    MUSIC_SCORE[self.cur_music_table.score_row()]
+                                        [self.cur_music_idx],
+                                );
+                                MUSIC_PLAYING.store(playing != 0, Ordering::Relaxed);
+                                music_reset(self);
+                                // MUS_PLAY → time=0 → continue loop from top of reset score
+                                // MUS_STOP → time=1 → break
+                                if playing == i32::from(MUS_STOP) {
+                                    break;
+                                }
+                                continue;
+                            }
+                            // EV_NOTE_OFF, and unknown nibbles: C's switch has no
+                            // default case, but the port has always silenced here too
+                            Some(EventKind::NoteOff) | None => music_note_off(self, ch),
                         }
-                        // EV_NOTE_OFF, and unknown nibbles: C's switch has no
-                        // default case, but the port has always silenced here too
-                        Some(EventKind::NoteOff) | None => music_note_off(s, ch),
-                    }
 
-                    let time =
-                        i32::from(MUSIC_SCORE[s.cur_music_table.score_row()][s.cur_music_idx]);
-                    s.cur_music_idx += 1;
-                    s.music_delta += time;
-                    if time != 0 {
-                        break;
+                        let time = i32::from(
+                            MUSIC_SCORE[self.cur_music_table.score_row()][self.cur_music_idx],
+                        );
+                        self.cur_music_idx += 1;
+                        self.music_delta += time;
+                        if time != 0 {
+                            break;
+                        }
                     }
                 }
-            }
-            s.music_clock += 1;
-        }
-    }
-
-    if s.samples_sfx == 0 {
-        s.samples_sfx = timer_update(&mut s.timer_sfx);
-
-        for i in 0..NSFX {
-            if s.sfx[i].clock == s.sfx_clock {
-                s.cur_sfx = i;
-                let handler = s.sfx[i].handler;
-                if let Some(h) = handler {
-                    h.run(s);
-                }
+                self.music_clock += 1;
+                MUSIC_CLOCK.store(self.music_clock, Ordering::Relaxed);
             }
         }
 
-        s.sfx_clock += 1;
-    }
+        if self.samples_sfx == 0 {
+            self.samples_sfx = timer_update(&mut self.timer_sfx);
 
-    // Mix all active channels into output[0] (L) and output[1] (R).
-    let mut out_l: i16 = 0;
-    let mut out_r: i16 = 0;
+            for i in 0..NSFX {
+                if self.sfx[i].clock == self.sfx_clock {
+                    self.cur_sfx = i;
+                    let handler = self.sfx[i].handler;
+                    if let Some(h) = handler {
+                        h.run(self);
+                    }
+                }
+            }
 
-    let music_channels = s.music_channels;
-    for ch in s.channels.iter_mut().take(music_channels) {
-        if ch.on {
-            // Square wave oscillator: phase MSB selects left[0]/left[1]
-            let phase = usize::try_from(ch.phase >> 31).expect("0/1");
-            ch.left[2] = ch.left[phase];
-            ch.right[2] = ch.right[phase];
-            ch.phase = ch.phase.wrapping_add(ch.frequency);
-        } else {
-            ch.left[2] = 0;
-            ch.right[2] = 0;
+            self.sfx_clock += 1;
         }
-        // Sample amplitudes are bounded by VOLUME (8192), so they fit i16.
-        out_l = out_l.wrapping_add(i16::try_from(ch.left[2]).expect("amplitude <= VOLUME"));
-        out_r = out_r.wrapping_add(i16::try_from(ch.right[2]).expect("amplitude <= VOLUME"));
+
+        // Mix all active channels into output[0] (L) and output[1] (R).
+        let mut out_l: i16 = 0;
+        let mut out_r: i16 = 0;
+
+        let music_channels = self.music_channels;
+        for ch in self.channels.iter_mut().take(music_channels) {
+            if ch.on {
+                // Square wave oscillator: phase MSB selects left[0]/left[1]
+                let phase = usize::try_from(ch.phase >> 31).expect("0/1");
+                ch.left[2] = ch.left[phase];
+                ch.right[2] = ch.right[phase];
+                ch.phase = ch.phase.wrapping_add(ch.frequency);
+            } else {
+                ch.left[2] = 0;
+                ch.right[2] = 0;
+            }
+            // Sample amplitudes are bounded by VOLUME (8192), so they fit i16.
+            out_l = out_l.wrapping_add(i16::try_from(ch.left[2]).expect("amplitude <= VOLUME"));
+            out_r = out_r.wrapping_add(i16::try_from(ch.right[2]).expect("amplitude <= VOLUME"));
+        }
+
+        output[0] = out_l;
+        output[1] = out_r;
+
+        self.samples_music -= 1;
+        self.samples_sfx -= 1;
     }
-
-    output[0] = out_l;
-    output[1] = out_r;
-
-    s.samples_music -= 1;
-    s.samples_sfx -= 1;
 }
 
 pub(crate) fn audio_play(playing: bool) {
-    AUDIO_MUSIC_PLAYING.store(playing, Ordering::Relaxed);
-    let mut s = AUDIO_STATE.lock().expect("AUDIO_STATE lock poisoned");
+    MUSIC_PLAYING.store(playing, Ordering::Relaxed);
+    let mut s = MIXER.lock().expect("MIXER lock poisoned");
     s.music_channels = if playing { NCHANNELS } else { NSFX };
 }
 
 pub(crate) fn audio_music(music: MusicScore, playing: bool) {
-    {
-        let mut s = AUDIO_STATE.lock().expect("AUDIO_STATE lock poisoned");
-        s.music_index = music;
-        music_reset(&mut s);
-        s.music_pitch = 0;
-        s.music_tempo = TICKRATE;
-
-        s.sfx[0].handler = None;
-        s.sfx[1].handler = None;
-        s.sfx[2].handler = None;
-
-        s.samples_music = 0;
-        timer_set(&mut s.timer_music, SAMPLERATE, TICKRATE);
-    }
-    audio_play(playing);
+    MIXER
+        .lock()
+        .expect("MIXER lock poisoned")
+        .apply(AudioCommand::Music(music, playing));
 }
 
 pub(crate) fn audio_init() {
-    let mut s = AUDIO_STATE.lock().expect("AUDIO_STATE lock poisoned");
+    let mut s = MIXER.lock().expect("MIXER lock poisoned");
     timer_set(&mut s.timer_sfx, SAMPLERATE, TICKRATE);
 }
 
