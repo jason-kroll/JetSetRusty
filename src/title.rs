@@ -4,7 +4,6 @@ use crate::dispatch::{GamePhase, Pending, Screen, TitlePhase};
 use crate::game::{Game, GameMode, game_draw_status, game_game_reset};
 use crate::game_main::{do_quit, system_is_joy_fire};
 use crate::levels::{level_item_count, level_restore_items};
-use crate::miner::miner_init;
 use crate::robots::RobotsState;
 use crate::video::tile_2_pixel;
 use std::sync::atomic::Ordering;
@@ -65,7 +64,7 @@ pub(crate) fn game_start(game: &mut Game) {
     }
     level_restore_items(&mut game.levels);
 
-    miner_init(game);
+    game.miner_init();
 
     if game.cheat_enabled {
         RobotsState::draw_cheat(&mut game.video);

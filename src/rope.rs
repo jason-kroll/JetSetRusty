@@ -156,10 +156,10 @@ pub(crate) struct RopeState {
     /// (false = old 0). Flips each time the swing crosses pos == 0.
     side: bool,
     ink: u8,
-    /// Whether the current room has a rope, set by rope_init per room. The
-    /// old ROPE_TICKER/ROPE_DRAWER fn-pointer slots collapse into this one
-    /// flag: when set, rope_tick/rope_draw run the rope handlers; when
-    /// clear they do nothing.
+    /// Whether the current room has a rope, set by `RopeState::init` per
+    /// room. The old ROPE_TICKER/ROPE_DRAWER fn-pointer slots collapse into
+    /// this one flag: when set, `RopeState::tick`/`draw` run the rope
+    /// handlers; when clear they do nothing.
     active: bool,
 }
 

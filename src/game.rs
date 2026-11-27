@@ -13,10 +13,7 @@ use crate::game_main::TICKRATE;
 use crate::gameover::GameOverFx;
 use crate::levels::level_init;
 use crate::loader::LoaderFx;
-use crate::miner::{
-    MinerFx, miner_draw_sprite, miner_drawer, miner_inc_seq, miner_save, miner_set_seq,
-    miner_ticker,
-};
+use crate::miner::{MinerFx, miner_draw_sprite};
 use crate::misc::{timer_set, timer_update};
 use crate::robots::RobotsState;
 use crate::rope::RopeState;
@@ -90,7 +87,7 @@ impl Facing {
 // miner struct (from state.h). Clone but NOT Copy since OWNED-GAME-STATE
 // Phase 5: a by-value read of game.miner used to compile silently (Miner
 // was Copy) and fork the source of truth; without Copy it is a compile
-// error, and the two deliberate copies (miner_save/miner_restore) are
+// error, and the two deliberate copies (MinerFx::save/restore) are
 // explicit .clone() calls.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Miner {
@@ -282,7 +279,7 @@ pub(crate) fn game_init_room(game: &mut Game) {
     game.video
         .set_border(u8::try_from(border_value).expect("border palette index"));
 
-    miner_save(game);
+    game.miner_fx.save(&game.miner, game.level);
 
     game.miner_attr_split = 6;
     if game.level == SWIMMINGPOOL {
@@ -389,7 +386,7 @@ pub(crate) fn do_game_drawer(game: &mut Game) {
 
     // Miner and rope draw passes read game.miner directly now (Phase 5:
     // the miner is a plain field, no lock).
-    miner_drawer(game);
+    game.miner_drawer();
     game.rope.draw(
         &mut game.miner,
         &mut game.miner_willy_rope,
@@ -472,8 +469,8 @@ pub(crate) fn game_game_reset(game: &mut Game) {
     game.paused = false;
     game.pause_anim = 0;
 
-    // miner_set_seq(0, 20)
-    miner_set_seq(game, 0, 20);
+    // C: Miner_SetSeq(0, 20)
+    game.miner_fx.set_seq(0, 20);
 
     // gameLives = 7
     game.lives = 7;
@@ -504,7 +501,7 @@ pub(crate) fn game_cheat_enabled(game: &mut Game) {
     // cheatEnabled = 1
     game.cheat_enabled = true;
 
-    // robots_draw_cheat(&mut game.video)
+    // C: Robots_DrawCheat()
     RobotsState::draw_cheat(&mut game.video);
 }
 
@@ -587,7 +584,7 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
 
     // Miner animation
     if game.music {
-        miner_inc_seq(game);
+        game.miner_fx.inc_seq();
     }
 
     // Update game frame
@@ -613,7 +610,7 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
     }
 
     // Tick miner
-    miner_ticker(game);
+    game.miner_ticker();
 
     // GM_RUNNING mode
     if game.mode == GameMode::Running {

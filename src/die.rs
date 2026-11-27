@@ -2,7 +2,6 @@ use crate::audio::{Sfx, audio_reduce_music_speed, audio_sfx};
 use crate::common::WIDTH;
 use crate::dispatch::{DiePhase, GameOverPhase, GamePhase, Pending, Screen};
 use crate::game::{Game, LIVES};
-use crate::miner::miner_restore;
 
 static DIE_BLANK: [u16; 16] = [0; 16];
 
@@ -35,7 +34,7 @@ pub(crate) fn die_ticker(game: &mut Game) {
         0x0,
         0x0,
     );
-    miner_restore(game);
+    game.miner_fx.restore(&mut game.miner);
     audio_reduce_music_speed();
     game.dispatch
         .queue_pending(Pending::Enter(Screen::Game(GamePhase::Init)));
