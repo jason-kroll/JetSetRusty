@@ -4,15 +4,19 @@ use crate::common::Key::{Enter, Escape, K1, K2, K3, K4};
 use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{Dispatch, Pending, Screen, TitlePhase};
 use crate::game::Game;
-use crate::game_main::do_quit;
 use crate::rng::GlibcRand;
 
 use crate::video::Video;
 
 impl Game {
     pub(crate) fn do_codes_responder(&mut self, key: Key) {
-        self.codes
-            .do_codes_responder(key, &mut self.dispatch, &mut self.rng, &mut self.video);
+        self.codes.do_codes_responder(
+            key,
+            &mut self.dispatch,
+            &mut self.rng,
+            &mut self.video,
+            &mut self.quit_requested,
+        );
     }
 
     pub(crate) fn do_codes_ticker(&mut self) {
@@ -139,6 +143,7 @@ impl CodesState {
         dispatch: &mut Dispatch,
         rng: &mut GlibcRand,
         video: &mut Video,
+        quit_requested: &mut bool,
     ) {
         match key {
             K1 => self.key = CodesKey::Digit(1), // blue
@@ -162,7 +167,7 @@ impl CodesState {
                 }
 
                 if self.attempt == Attempt::Second {
-                    do_quit();
+                    *quit_requested = true;
                     return;
                 }
 
@@ -175,7 +180,7 @@ impl CodesState {
                 self.get_code(rng, video);
             }
 
-            Escape => do_quit(),
+            Escape => *quit_requested = true,
 
             _ => {}
         }

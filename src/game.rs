@@ -4,17 +4,17 @@ use crate::misc::Timer;
 use crate::rng::GlibcRand;
 use crate::video::Video;
 
-use crate::common::{Key, WIDTH};
+use crate::common::{Key, TICKRATE, WIDTH};
 
 use crate::cheat::CheatHandler;
 use crate::codes::CodesState;
 use crate::dispatch::{Dispatch, GameOverPhase, GamePhase, Pending, Screen, TitlePhase};
-use crate::game_main::TICKRATE;
 use crate::gameover::GameOverFx;
 
 use crate::loader::LoaderFx;
 use crate::miner::{MinerFx, miner_draw_sprite};
 use crate::misc::{timer_set, timer_update};
+use crate::platform::FrameInput;
 use crate::robots::RobotsState;
 use crate::rope::RopeState;
 use crate::title::TitleFx;
@@ -160,14 +160,23 @@ pub(crate) struct Game {
     // Phase 7d: the level state (a full copy of all 60 rooms), boxed so a
     // by-value Game on a test thread's 2 MiB stack stays safe.
     pub(crate) levels: Box<LevelsFx>,
-    // Phase 8: the video state (pixel buffer, text ink, palette-index
-    // framebuffer, border) - formerly the VIDEO_PIXEL/TEXT_INK statics in
-    // video.rs and FRAMEBUFFER/BORDER_INDEX in game_main.rs.
     pub(crate) video: Video,
+    // The current frame's input snapshot, filled by Game::frame from the
+    // platform; read mid-frame by responders and tickers (held keys,
+    // joystick). The platform itself is not stored - only this plain data.
+    pub(crate) input: FrameInput,
+    // Set by request_quit (in-game Escape / wrong code); the entry-point
+    // loop watches it alongside Platform::running.
+    pub(crate) quit_requested: bool,
+    // Shown on the loader screen; replay pins it so frame hashes are stable.
+    pub(crate) version: &'static str,
+    // `--items N` debug override for the remaining-item count at game
+    // start (negative = unset).
+    pub(crate) debug_item_count: i32,
 }
 
 impl Game {
-    pub(crate) fn new(seed: u32) -> Self {
+    pub(crate) fn new(seed: u32, version: &'static str, debug_item_count: i32) -> Self {
         // GlibcRand::new() seeds itself to 1 (glibc's rand-before-srand
         // rule); reseed exactly as the old seed_rng did, so a given seed
         // lands the generator in the same state as before.
@@ -208,7 +217,17 @@ impl Game {
             rope: RopeState::new(),
             levels: Box::new(LevelsFx::new()),
             video: Video::new(),
+            input: FrameInput::empty(),
+            quit_requested: false,
+            version,
+            debug_item_count,
         }
+    }
+
+    /// In-game quit request (Escape on title/codes, second wrong code):
+    /// the entry-point loop exits on this flag.
+    pub(crate) fn request_quit(&mut self) {
+        self.quit_requested = true;
     }
 }
 
@@ -756,22 +775,20 @@ impl Game {
 
 impl Game {
     // Run one game tick: the pending one-shot (dispatch step 1), then each
-    // pending input through the current screen's responder (step 2), then the
-    // screen's ticker (step 4) and drawer (step 5). `next_input` yields each
-    // input event queued since the last tick (Key::None for events that aren't
-    // game input) and None once the queue is empty. Shared by live play and
-    // replay so both run the exact same frame logic. The four reads happen at
-    // exactly these points, in this order — a screen write from an earlier
-    // phase is visible later in the same frame, and a queued pending only on
-    // the next frame (see dispatch.rs). The dispatch run_* stay free fns
-    // (METHODS.md Rule C), so they are called with self here.
-    pub(crate) fn frame(
-        &mut self,
-        timer_flash: &mut Timer,
-        mut next_input: impl FnMut() -> Option<Key>,
-    ) {
+    // of this frame's input events through the current screen's responder
+    // (step 2), then the screen's ticker (step 4) and drawer (step 5).
+    // `input` is the platform's snapshot for this frame; it is stored on
+    // self so responders/tickers can also poll held keys and joystick
+    // mid-frame. Shared by live play and replay so both run the exact same
+    // frame logic. The four reads happen at exactly these points, in this
+    // order — a screen write from an earlier phase is visible later in the
+    // same frame, and a queued pending only on the next frame (see
+    // dispatch.rs). The dispatch run_* stay free fns (METHODS.md Rule C),
+    // so they are called with self here.
+    pub(crate) fn frame(&mut self, timer_flash: &mut Timer, input: FrameInput) {
+        self.input = input;
         crate::dispatch::run_pending(self);
-        while let Some(input) = next_input() {
+        while let Some(input) = self.input.next_event() {
             if input != Key::None {
                 crate::dispatch::run_responder(self, input);
             }
@@ -810,7 +827,7 @@ mod tests {
     #[test]
     fn change_level_above_guard() {
         // level and the miner both live on the owned Game now (Phases 4a/5).
-        let mut world = Game::new(0);
+        let mut world = Game::new(0, "test", -1);
         let above = Direction::Above;
 
         // Set current room + Willy's x (tile kept consistent).

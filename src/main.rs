@@ -11,6 +11,7 @@ mod levels;
 mod loader;
 mod miner;
 mod misc;
+mod platform;
 mod replay;
 mod rng;
 mod robots;

@@ -29,18 +29,17 @@
 //                           #   set miner X Y   (place Willy at pixel x,y, on the floor)
 //
 // A press both sends the keydown event (mapped exactly as in live play, so e.g.
-// `right` arrives as "any key") and holds the key for system_is_key. Key names:
+// `right` arrives as "any key") and counts as a held key for that frame's
+// FrameInput. Key names:
 // a-z, 0-9, left, right, space, enter, lshift, rshift, escape, tab, pause,
 // lalt, ralt.
 
-use crate::audio::{audio_init, audio_output};
-use crate::common::{HEIGHT, WIDTH};
+use crate::audio::{SAMPLERATE, audio_init, audio_output};
+use crate::common::{HEIGHT, Key, TICKRATE, WIDTH};
 use crate::dispatch::{GamePhase, Screen};
 use crate::game::{Game, GameMode};
-use crate::game_main::{
-    SAMPLERATE, TICKRATE, game_running, map_keycode, set_replay_held, set_replay_mode,
-};
 use crate::misc::{Timer, VIDEO_COLOUR, timer_set};
+use crate::platform::{FrameInput, Joy, key_for_sym, map_keycode};
 use crate::video::Video;
 // SDL3's SDLK_* constants (SDL_Keycode, a u32 newtype); letters and digits
 // are still their ASCII codes, so script key names map exactly as before.
@@ -207,9 +206,9 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
         }
     };
 
-    // The same setup live play does, minus SDL.
-    set_replay_mode();
-    let mut game = Game::new(script.seed);
+    // The same setup live play does, minus SDL. The version string is
+    // pinned so the frame hashes do not change with the build date.
+    let mut game = Game::new(script.seed, "1.0.0 replay", -1);
     audio_init();
     let mut timer_flash = Timer::default();
     // rate == 0 here (25/480): timer_update yields only 0/1, the exact bool
@@ -223,7 +222,7 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
     let tick = TICKRATE as u64;
 
     for frame in 0..script.frames {
-        if !game_running() {
+        if game.quit_requested {
             break;
         }
         for (f, op) in &script.sets {
@@ -252,19 +251,30 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
                 }
             }
         }
-        let held: Vec<i32> = script
-            .presses
-            .iter()
-            .filter(|p| frame >= p.frame && frame < p.frame + p.duration)
-            .map(|p| p.sym)
-            .collect();
-        set_replay_held(Some(held));
-        let mut events = script
+        // One frame's input snapshot: the presses starting this frame are
+        // the one-shot events (mapped exactly as in live play); the presses
+        // held across this frame are the held keys, named via the inverse
+        // of the SDL poll table.
+        let events: Vec<Key> = script
             .presses
             .iter()
             .filter(|p| p.frame == frame)
-            .map(|p| map_keycode(p.sym));
-        game.frame(&mut timer_flash, || events.next());
+            .map(|p| map_keycode(p.sym))
+            .collect();
+        let mut held = [false; 36];
+        for p in script
+            .presses
+            .iter()
+            .filter(|p| frame >= p.frame && frame < p.frame + p.duration)
+        {
+            if let Some(key) = key_for_sym(p.sym) {
+                held[key as usize] = true;
+            }
+        }
+        game.frame(
+            &mut timer_flash,
+            FrameInput::new(events, held, Joy::default()),
+        );
 
         // Exactly SAMPLERATE samples per TICKRATE frames (367 or 368 each).
         let f = u64::from(frame);
@@ -294,6 +304,5 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
             }
         }
     }
-    set_replay_held(None);
     ExitCode::SUCCESS
 }

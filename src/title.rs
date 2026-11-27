@@ -2,11 +2,9 @@ use crate::audio::{MusicScore, audio_music, audio_music_playing};
 use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{GamePhase, Pending, Screen, TitlePhase};
 use crate::game::{Game, GameMode};
-use crate::game_main::{do_quit, system_is_joy_fire};
 use crate::levels::level_item_count;
 use crate::robots::RobotsState;
 use crate::video::tile_2_pixel;
-use std::sync::atomic::Ordering;
 
 const THEBATHROOM: i32 = 33;
 
@@ -57,7 +55,7 @@ impl Game {
         self.game_draw_status();
 
         self.level = THEBATHROOM;
-        let debug_items = crate::game_main::DEBUG_ITEM_COUNT.load(Ordering::Relaxed);
+        let debug_items = self.debug_item_count;
         if debug_items >= 0 {
             self.item_count = debug_items;
         } else {
@@ -143,10 +141,10 @@ impl Game {
 
     pub(crate) fn do_title_responder(&mut self, key: Key) {
         // Upstream 69070b9: joystick fire starts the game like Enter.
-        if key == Key::Enter || system_is_joy_fire() {
+        if key == Key::Enter || self.input.joy_fire() {
             self.dispatch.queue_pending(Pending::StartGame);
         } else if key == Key::Escape {
-            do_quit();
+            self.request_quit();
         }
     }
 

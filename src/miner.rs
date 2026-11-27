@@ -16,9 +16,6 @@ use crate::audio::audio_willy_sfx;
 use crate::common::Key;
 use crate::dispatch::{DiePhase, Pending, Screen};
 use crate::game::{Direction, Facing, Game, GameMode, Miner, NIGHTMAREROOM};
-use crate::game_main::{
-    system_is_joy_fire, system_is_joy_left, system_is_joy_right, system_is_key,
-};
 use crate::levels::{LevelsFx, TileType};
 use crate::misc::{Timer, timer_set, timer_update};
 use crate::video::Video;
@@ -418,11 +415,12 @@ fn decide_movement(left: bool, right: bool, dir: Facing, moving: bool) -> (Facin
 impl Game {
     fn update_dir(&mut self, convey_dir: Conveyor) {
         // Upstream 69070b9: joystick left/right/fire feed the same inputs as the keys.
-        let left =
-            (system_is_key(Key::Left) || system_is_joy_left() || convey_dir == Conveyor::Left)
-                && self.mode < GameMode::Running;
-        let right = system_is_key(Key::Right)
-            || system_is_joy_right()
+        let left = (self.input.is_held(Key::Left)
+            || self.input.joy_left()
+            || convey_dir == Conveyor::Left)
+            && self.mode < GameMode::Running;
+        let right = self.input.is_held(Key::Right)
+            || self.input.joy_right()
             || convey_dir == Conveyor::Right
             || self.mode == GameMode::Running;
 
@@ -430,7 +428,8 @@ impl Game {
         self.miner.dir = dir;
         self.miner.moving = moving;
 
-        if (system_is_key(Key::Jump) || system_is_joy_fire()) && self.mode < GameMode::Running {
+        if (self.input.is_held(Key::Jump) || self.input.joy_fire()) && self.mode < GameMode::Running
+        {
             self.miner.air = 1;
             self.miner.jump = 0;
             if self.miner_willy_rope > 0 {

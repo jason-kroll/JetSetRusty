@@ -1,10 +1,13 @@
+// Game tick rate: 60 ticks per second.
+pub(crate) const TICKRATE: i32 = 60;
+
 // Screen dimensions, i32 as per original C
 pub(crate) const WIDTH: i32 = 256;
 pub(crate) const HEIGHT: i32 = 192;
 
 // Key codes enum. The discriminants mirror the C original's KEY enum
 // (reference/c-original/src/common.h) wherever the game can observe them,
-// because the SDL poll tables in game_main.rs are indexed by these values:
+// because the SDL poll tables in platform.rs are indexed by these values:
 // 0..5 the game keys, 6..15 the digits 1..9,0, 16..35 the letters a..t.
 // C's KEY_U, KEY_V, KEY_X, KEY_Z (36, 37, 39, 41) and KEY_QUIT (45) are
 // unused in the original (its key mapping never produces them and nothing
@@ -117,7 +120,7 @@ impl Key {
 mod tests {
     use super::Key;
 
-    // The SDL poll tables in game_main.rs are indexed by Key value, so the
+    // The SDL poll tables in platform.rs are indexed by Key value, so the
     // numbering must stay pinned to the C original's KEY enum (the enum's
     // doc comment explains why). Drift here would desync letters' slot in
     // the tables — the exact fragility this numbering removed.

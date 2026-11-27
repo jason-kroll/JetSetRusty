@@ -1,10 +1,10 @@
+use crate::common::TICKRATE;
 use crate::misc::{Timer, timer_set, timer_update};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 // from misc.h
-const SAMPLERATE: i32 = 22050;
-const TICKRATE: i32 = 60;
+pub(crate) const SAMPLERATE: i32 = 22050;
 
 const VOLUME: i32 = 32768 / 4;
 const MUSICVOLUME: i32 = VOLUME / 8;

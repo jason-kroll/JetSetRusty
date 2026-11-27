@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn initial_state_queues_the_loader_enter() {
-        let game = Game::new(0);
+        let game = Game::new(0, "test", -1);
         assert_eq!(
             game.dispatch.pending,
             Some(Pending::Enter(Screen::Loader(LoaderPhase::Enter)))
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn pending_is_consumed_once_at_run_pending() {
-        let mut game = Game::new(0);
+        let mut game = Game::new(0, "test", -1);
         game.dispatch.screen = Screen::Codes;
         game.dispatch.pending = None;
         game.dispatch
@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn set_screen_is_visible_to_the_next_handler_read_in_the_same_frame() {
-        let mut game = Game::new(0);
+        let mut game = Game::new(0, "test", -1);
         game.dispatch.screen = Screen::Game(GamePhase::Play);
         game.dispatch.pending = None;
         // A responder-phase write (game_pause does this) must be seen by the
@@ -235,7 +235,7 @@ mod tests {
     fn paused_draw_once_drawer_fires_once_then_clears_to_pause_cheat() {
         // The video buffer is this test's own Game (Phase 8), so the draw
         // path runs for real; the once-gate assertions below are unaffected.
-        let mut game = Game::new(0);
+        let mut game = Game::new(0, "test", -1);
         game.frame = true;
         game.dispatch.screen = Screen::Game(GamePhase::PausedDrawOnce);
         game.dispatch.pending = None;

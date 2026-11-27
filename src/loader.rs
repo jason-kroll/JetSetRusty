@@ -91,7 +91,7 @@ impl Game {
 
         // BUILD string right-aligned on the same row
         // \x02\x00 = set ink to 0 (black); the embedded null is the ink arg, not a terminator
-        let version = crate::game_main::build_version();
+        let version = self.version;
         let build = format!("{version}\0").into_bytes();
         let build_with_ink = format!("\x02\x00{version}\0").into_bytes();
         self.video.write(

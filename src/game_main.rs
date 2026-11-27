@@ -1,7 +1,10 @@
-use crate::common::{HEIGHT, Key, WIDTH};
+use crate::common::{HEIGHT, Key, TICKRATE, WIDTH};
 use crate::game::Game;
 use crate::misc::{
     Timer, Viewport, colour_rgb, timer_set, timer_update, video_viewport, windowed_size,
+};
+use crate::platform::{
+    FrameInput, Joy, JoyEvent, SDL_SCANCODES, keycode_i32, map_joy_event, map_keycode,
 };
 use crate::video::Video;
 use sdl3::EventPump;
@@ -15,260 +18,48 @@ use sdl3::rect::Rect;
 use sdl3::render::{BlendMode, ScaleMode, Texture};
 use std::cell::{Cell, RefCell};
 use std::process::ExitCode;
-use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-pub(crate) const SAMPLERATE: i32 = 22050;
-pub(crate) const TICKRATE: i32 = 60;
-
-// SDL3 keycodes are u32 (SDL_Keycode); the game's input mapping works in i32.
-fn keycode_i32(k: Keycode) -> i32 {
-    // SDL keycodes are < 2^31 (scancode-masked keys are < 0x4000_0200 and
-    // unicode keycodes are <= 0x10_FFFF), so the conversion cannot fail.
-    i32::try_from(sdl3::sys::keycode::SDL_Keycode::from(k).0).expect("SDL keycode < 2^31")
-}
-
-// SDL keycodes indexed by Key value 0..=35 (Key::Left=0 .. Key::T=35, the
-// last letter with a poll slot — C's sdlKey[36] covers exactly these).
-// system_is_key compares these against replay-scripted presses.
-static SDL_KEYS: LazyLock<[i32; 36]> = LazyLock::new(|| {
-    [
-        keycode_i32(Keycode::Left),
-        keycode_i32(Keycode::Right),
-        keycode_i32(Keycode::Space),
-        keycode_i32(Keycode::Return),
-        keycode_i32(Keycode::LShift),
-        keycode_i32(Keycode::RShift),
-        keycode_i32(Keycode::_1),
-        keycode_i32(Keycode::_2),
-        keycode_i32(Keycode::_3),
-        keycode_i32(Keycode::_4),
-        keycode_i32(Keycode::_5),
-        keycode_i32(Keycode::_6),
-        keycode_i32(Keycode::_7),
-        keycode_i32(Keycode::_8),
-        keycode_i32(Keycode::_9),
-        keycode_i32(Keycode::_0),
-        keycode_i32(Keycode::A),
-        keycode_i32(Keycode::B),
-        keycode_i32(Keycode::C),
-        keycode_i32(Keycode::D),
-        keycode_i32(Keycode::E),
-        keycode_i32(Keycode::F),
-        keycode_i32(Keycode::G),
-        keycode_i32(Keycode::H),
-        keycode_i32(Keycode::I),
-        keycode_i32(Keycode::J),
-        keycode_i32(Keycode::K),
-        keycode_i32(Keycode::L),
-        keycode_i32(Keycode::M),
-        keycode_i32(Keycode::N),
-        keycode_i32(Keycode::O),
-        keycode_i32(Keycode::P),
-        keycode_i32(Keycode::Q),
-        keycode_i32(Keycode::R),
-        keycode_i32(Keycode::S),
-        keycode_i32(Keycode::T),
-    ]
-});
-
-// Parallel scancode table for the same 36 keys: SDL3's keyboard state is
-// scancode-indexed and the crate's keycode->scancode conversion is unsafe, so
-// held-key polling uses this table directly instead.
-static SDL_SCANCODES: LazyLock<[Scancode; 36]> = LazyLock::new(|| {
-    [
-        Scancode::Left,
-        Scancode::Right,
-        Scancode::Space,
-        Scancode::Return,
-        Scancode::LShift,
-        Scancode::RShift,
-        Scancode::_1,
-        Scancode::_2,
-        Scancode::_3,
-        Scancode::_4,
-        Scancode::_5,
-        Scancode::_6,
-        Scancode::_7,
-        Scancode::_8,
-        Scancode::_9,
-        Scancode::_0,
-        Scancode::A,
-        Scancode::B,
-        Scancode::C,
-        Scancode::D,
-        Scancode::E,
-        Scancode::F,
-        Scancode::G,
-        Scancode::H,
-        Scancode::I,
-        Scancode::J,
-        Scancode::K,
-        Scancode::L,
-        Scancode::M,
-        Scancode::N,
-        Scancode::O,
-        Scancode::P,
-        Scancode::Q,
-        Scancode::R,
-        Scancode::S,
-        Scancode::T,
-    ]
-});
-
-use crate::audio::{audio_init, audio_output};
+use crate::audio::{SAMPLERATE, audio_init, audio_output};
 
 // libc rand/srand are vendored in safe Rust in src/rng.rs (glibc's TYPE_3
 // generator, pinned to libc's exact sequence by tests there), so no libc FFI
 // remains in the crate.
 
 // ---- Dispatcher state -------------------------------------------------------
-// The screen state machine lives in dispatch.rs (one Copy `Dispatch` owned
-// by `Game` as game.dispatch, since OWNED-GAME-STATE Phase 3). What remains
-// here is platform state (event pump,
-// framebuffer, joystick, replay-held keys): main-thread only (the SDL audio
-// callback never touches it), so thread-local cells are sound and need no
-// unsafe. This replaces the old #[no_mangle] static mut globals from the C
-// port.
-// Upstream joyState[3]: [left, right, fire] (fire = any joystick button).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct JoyState {
-    left: bool,
-    right: bool,
-    fire: bool,
-}
-impl JoyState {
-    const fn new() -> Self {
-        Self {
-            left: false,
-            right: false,
-            fire: false,
-        }
-    }
-}
-
+// What remains here is platform state (event pump, joystick): main-thread
+// only (the SDL audio callback never touches it), so thread-local cells are
+// sound and need no unsafe. The framebuffer lives on Game as game.video;
+// present_frame reads it from there.
 // ---- Module-private state ---------------------------------------------------
 
-// The event pump is owned by run() but stored here so system_is_key and
-// system_get_event can reach it from deep in the game code. Main thread only.
-// (The framebuffer itself moved into Game as game.video in OWNED-GAME-STATE
-// Phase 8; present_frame reads it from there.)
+// The event pump is owned by run() but stored here so poll_frame_input can
+// reach it. Main thread only.
 thread_local! {
     static EVENT_PUMP:  RefCell<Option<EventPump>>               = const { RefCell::new(None) };
-    // In replay mode, the SDL keycodes the script is holding down this frame;
-    // system_is_key reads this instead of SDL's keyboard state. None = live play.
-    static REPLAY_HELD: RefCell<Option<Vec<i32>>> = const { RefCell::new(None) };
     // Set from joystick events in live play; stays all-false in replay mode,
     // where the SDL event loop never runs, so replays are unaffected.
-    static JOY_STATE: Cell<JoyState> = const { Cell::new(JoyState::new()) };
+    static JOY_STATE: Cell<Joy> = const { Cell::new(Joy::new()) };
     static JOYSTICK: RefCell<Option<Joystick>> = const { RefCell::new(None) };
     static JOY_SUBSYSTEM: RefCell<Option<JoystickSubsystem>> = const { RefCell::new(None) };
 }
 
+// Cleared by an SDL quit event; the main loop also exits on the game's own
+// quit_requested flag.
 static GAME_RUNNING: AtomicBool = AtomicBool::new(true);
-static REPLAY_MODE: AtomicBool = AtomicBool::new(false);
-// `--items N`: debug override for the remaining-item count at game start
-// (negative = unset). Lets you reach the Maria/toilet victory sequence
-// without collecting every item.
-pub(crate) static DEBUG_ITEM_COUNT: AtomicI32 = AtomicI32::new(-1);
-
 // ---- Exported helpers -------------------------------------------------------
 
-pub(crate) fn do_quit() {
+fn do_quit() {
     // As in the C original: the main loop exits on this atomic. The old
     // slot-clearing writes are gone — the dispatcher has no slots to clear.
     GAME_RUNNING.store(false, Relaxed);
 }
 
-/// Is this key held? Maps the Key to its SDL keycode/scancode through the
-/// poll tables, which are indexed by Key value (C's sdlKey layout — only
-/// Left..=T, values 0..=35, have slots).
-pub(crate) fn system_is_key(key: Key) -> bool {
-    let sym = SDL_KEYS[key as usize];
-    if let Some(held) = REPLAY_HELD.with(|h| h.borrow().as_ref().map(|keys| keys.contains(&sym))) {
-        return held;
-    }
-    // Live play: read SDL's keyboard state through the event pump.
-    EVENT_PUMP.with(|p| {
-        let pump = p.borrow();
-        let pump = pump
-            .as_ref()
-            .expect("system_is_key called before run() initialised SDL");
-        pump.keyboard_state()
-            .is_scancode_pressed(SDL_SCANCODES[key as usize])
-    })
-}
-
-// Joystick state polled by the game (upstream System_IsJoyLeft/Right/Fire).
-pub(crate) fn system_is_joy_left() -> bool {
-    JOY_STATE.with(|s| s.get().left)
-}
-pub(crate) fn system_is_joy_right() -> bool {
-    JOY_STATE.with(|s| s.get().right)
-}
-pub(crate) fn system_is_joy_fire() -> bool {
-    JOY_STATE.with(|s| s.get().fire)
-}
-
-fn set_joy_state(state: JoyState) {
-    JOY_STATE.with(|s| s.set(state));
-}
-
-// Upstream 69070b9 joystick events. The mapping from event to state lives in
-// the pure map_joy_event below so it is unit-testable — replay mode never runs
-// the SDL event loop (JOY_STATE stays all-false there), so the golden hashes
-// cannot cover it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum JoyEvent {
-    ButtonDown,
-    ButtonUp,
-    Axis0(i16),
-}
-
-// Map a joystick event to (new joy state, one-shot game input).
-// Any button is "fire" (plus a one-shot Key::Else input); axis 0 beyond
-// +/-255 is left/right, inside the deadzone the reading is ignored.
-fn map_joy_event(state: JoyState, ev: JoyEvent) -> (JoyState, Key) {
-    match ev {
-        JoyEvent::ButtonDown => (
-            JoyState {
-                fire: true,
-                ..state
-            },
-            Key::Else,
-        ),
-        JoyEvent::ButtonUp => (
-            JoyState {
-                fire: false,
-                ..state
-            },
-            Key::None,
-        ),
-        JoyEvent::Axis0(value) => {
-            let (left, right) = if value < -255 {
-                (true, false)
-            } else if value > 255 {
-                (false, true)
-            } else {
-                (false, false)
-            };
-            (
-                JoyState {
-                    left,
-                    right,
-                    ..state
-                },
-                Key::None,
-            )
-        }
-    }
-}
-
 // Update the joystick state and return the one-shot input the event makes
 // (Key::Else for a button press, Key::None otherwise).
-fn apply_joy_event(ev: JoyEvent) -> Key {
-    let (state, input) = map_joy_event(JOY_STATE.with(|s| s.get()), ev);
-    set_joy_state(state);
+fn apply_joy_event(joy: &mut Joy, ev: JoyEvent) -> Key {
+    let (state, input) = map_joy_event(*joy, ev);
+    *joy = state;
     input
 }
 
@@ -338,33 +129,12 @@ fn present_frame(video: &Video, texture: &mut Texture) {
         .expect("lock streaming texture");
 }
 
-pub(crate) fn set_replay_mode() {
-    REPLAY_MODE.store(true, Relaxed);
-}
-
-// The version string shown on the loader screen. Replay mode pins it, because
-// the real one carries the build date and would change the frame hashes daily.
-pub(crate) fn build_version() -> &'static str {
-    if REPLAY_MODE.load(Relaxed) {
-        "1.0.0 replay"
-    } else {
-        env!("BUILD")
-    }
-}
-
-pub(crate) fn set_replay_held(keys: Option<Vec<i32>>) {
-    REPLAY_HELD.with(|h| *h.borrow_mut() = keys);
-}
-
-pub(crate) fn game_running() -> bool {
-    GAME_RUNNING.load(Relaxed)
-}
-
-// Poll one SDL event: Some(key) for each event (Key::None when it is not game
-// input), None when the queue is empty. C's System_GetEvent wrote the key to
-// the gameInput global instead; only the responders read it, so it is
-// returned and handed to them by Game::frame.
-fn system_get_event() -> Option<Key> {
+// Poll and map one SDL event to a game input: Some(key) per event
+// (Key::None when it is not game input), None when the queue is empty.
+// A quit event clears GAME_RUNNING; joystick events update `joy` and yield
+// their one-shot input. Only the responders read the one-shot inputs, so
+// they are returned here and drained by Game::frame's step 2.
+fn next_sdl_input(joy: &mut Joy) -> Option<Key> {
     EVENT_PUMP.with(|p| {
         let mut pump = p.borrow_mut();
         let pump = pump.as_mut()?;
@@ -391,14 +161,13 @@ fn system_get_event() -> Option<Key> {
                     map_keycode(sym)
                 })
             }
-            // Upstream 69070b9: any joystick button is "fire" (and a one-shot
-            // Key::Else input); axis 0 beyond +/-255 is left/right. The
-            // mapping itself is the pure, unit-tested map_joy_event.
-            Some(SdlEvent::JoyButtonDown { .. }) => Some(apply_joy_event(JoyEvent::ButtonDown)),
-            Some(SdlEvent::JoyButtonUp { .. }) => Some(apply_joy_event(JoyEvent::ButtonUp)),
+            Some(SdlEvent::JoyButtonDown { .. }) => {
+                Some(apply_joy_event(joy, JoyEvent::ButtonDown))
+            }
+            Some(SdlEvent::JoyButtonUp { .. }) => Some(apply_joy_event(joy, JoyEvent::ButtonUp)),
             Some(SdlEvent::JoyAxisMotion {
                 axis_idx: 0, value, ..
-            }) => Some(apply_joy_event(JoyEvent::Axis0(value))),
+            }) => Some(apply_joy_event(joy, JoyEvent::Axis0(value))),
             Some(SdlEvent::JoyDeviceAdded { which, .. }) => {
                 open_joystick(which);
                 Some(Key::None)
@@ -406,6 +175,31 @@ fn system_get_event() -> Option<Key> {
             Some(_) => Some(Key::None),
         }
     })
+}
+
+// Snapshot one frame's input: drain the whole event queue into one-shot
+// events, then read the held keys and joystick state. Reading held keys
+// after the drain means a key pressed this frame already counts as held.
+fn poll_frame_input() -> FrameInput {
+    let mut joy = JOY_STATE.with(|s| s.get());
+    let mut events = Vec::new();
+    while let Some(key) = next_sdl_input(&mut joy) {
+        events.push(key);
+    }
+    JOY_STATE.with(|s| s.set(joy));
+    let held = EVENT_PUMP.with(|p| {
+        let pump = p.borrow();
+        let pump = pump
+            .as_ref()
+            .expect("poll_frame_input called before run() initialised SDL");
+        let state = pump.keyboard_state();
+        let mut held = [false; 36];
+        for (slot, &scancode) in SDL_SCANCODES.iter().enumerate() {
+            held[slot] = state.is_scancode_pressed(scancode);
+        }
+        held
+    });
+    FrameInput::new(events, held, joy)
 }
 
 // The window-manager ("Super"/GUI) keys. The game has no binding for them
@@ -422,44 +216,6 @@ fn is_gui_keycode(sym: i32) -> bool {
 // game (and Super+Tab would toggle pause).
 fn swallow_keydown(sym: i32, gui_held: bool) -> bool {
     gui_held || is_gui_keycode(sym)
-}
-
-// Map an SDL keycode to the game's one-shot input for a keydown. Shared by
-// live play and replay, so scripted presses map exactly like real ones.
-// C MapKeycode: only digits 1..4 and the seven code-word letters e i p r
-// t w y are inputs; every other key — movement included — maps to Key::Else
-// (held keys are polled via system_is_key instead).
-pub(crate) fn map_keycode(sym: i32) -> Key {
-    const DIGITS: [Key; 4] = [Key::K1, Key::K2, Key::K3, Key::K4];
-    const LETTER_INPUTS: [(Keycode, Key); 7] = [
-        (Keycode::E, Key::E),
-        (Keycode::I, Key::I),
-        (Keycode::P, Key::P),
-        (Keycode::R, Key::R),
-        (Keycode::T, Key::T),
-        (Keycode::W, Key::W),
-        (Keycode::Y, Key::Y),
-    ];
-
-    if sym == keycode_i32(Keycode::Return) {
-        Key::Enter
-    } else if sym == keycode_i32(Keycode::Escape) {
-        Key::Escape
-    } else if sym == keycode_i32(Keycode::Pause) || sym == keycode_i32(Keycode::Tab) {
-        Key::Pause
-    } else if sym == keycode_i32(Keycode::LAlt) || sym == keycode_i32(Keycode::RAlt) {
-        Key::Mute
-    } else if (keycode_i32(Keycode::_1)..=keycode_i32(Keycode::_4)).contains(&sym) {
-        DIGITS[usize::try_from(sym - keycode_i32(Keycode::_1)).expect("digit offset 0..=3")]
-    } else {
-        match LETTER_INPUTS
-            .iter()
-            .find(|&&(kc, _)| keycode_i32(kc) == sym)
-        {
-            Some(&(_, key)) => key,
-            None => Key::Else,
-        }
-    }
 }
 
 // ---- Command-line dev flags -------------------------------------------------
@@ -519,7 +275,6 @@ pub(crate) fn run() -> ExitCode {
     }
     let flags = parse_flags(&args[1..]);
     if let Some(v) = flags.items {
-        DEBUG_ITEM_COUNT.store(v, Relaxed);
         eprintln!("jetsetrusty: --items {v} (remaining-item count overridden at game start)");
     }
 
@@ -635,7 +390,11 @@ pub(crate) fn run() -> ExitCode {
         .unwrap_or(0);
     // C's srand(time(NULL)) truncates time_t to unsigned int: keep the low
     // 32 bits exactly. Game::new seeds the world's generator with it.
-    let mut game = Game::new(u32::try_from(now & 0xffff_ffff).expect("masked to 32 bits"));
+    let mut game = Game::new(
+        u32::try_from(now & 0xffff_ffff).expect("masked to 32 bits"),
+        env!("BUILD"),
+        flags.items.unwrap_or(-1),
+    );
 
     audio_init();
 
@@ -671,7 +430,7 @@ pub(crate) fn run() -> ExitCode {
     // unfocused and vsync blocked present()), the game resumes at 60 Hz instead
     // of bursting at full speed. Deliberate deviation from the C original.
     let mut frame_time: u64 = 0;
-    while GAME_RUNNING.load(Relaxed) {
+    while GAME_RUNNING.load(Relaxed) && !game.quit_requested {
         while pacer_should_wait(frame_time, sdl3::timer::ticks()) {
             sdl3::timer::delay(1);
         }
@@ -680,7 +439,7 @@ pub(crate) fn run() -> ExitCode {
         let frame = timer_update(&mut timer_frame);
 
         for _ in 0..frame {
-            game.frame(&mut timer_flash, system_get_event);
+            game.frame(&mut timer_flash, poll_frame_input());
         }
 
         present_frame(&game.video, &mut texture);
@@ -750,6 +509,7 @@ pub(crate) fn run() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::SDL_KEYS;
     use sdl3::keyboard::Keycode as Kc;
 
     // Pin the SDL-keycode -> game-input contract that live play and replay
@@ -799,14 +559,14 @@ mod tests {
 
     #[test]
     fn map_keycode_pins_movement_keys_to_else() {
-        // Held movement keys are polled via system_is_key, not one-shot input.
+        // Held movement keys are polled via FrameInput::is_held, not one-shot input.
         for kc in [Kc::Left, Kc::Right, Kc::Space, Kc::LShift, Kc::RShift] {
             assert_eq!(map_keycode(keycode_i32(kc)), Key::Else);
         }
     }
 
     // SDL_KEYS must stay coherent with map_keycode for the inputs that
-    // system_is_key polls: Return maps to Enter and digits 1-4 to K1-K4.
+    // is_held polls: Return maps to Enter and digits 1-4 to K1-K4.
     #[test]
     fn sdl_keys_table_matches_map_keycode() {
         assert_eq!(SDL_KEYS.len(), 36);
@@ -824,11 +584,11 @@ mod tests {
     // plus a one-shot Key::Else input, and everything else emits no input.
     #[test]
     fn joy_axis_threshold_is_pinned() {
-        let s = JoyState::new();
+        let s = Joy::default();
         assert_eq!(
             map_joy_event(s, JoyEvent::Axis0(-256)),
             (
-                JoyState {
+                Joy {
                     left: true,
                     right: false,
                     fire: false
@@ -839,7 +599,7 @@ mod tests {
         assert_eq!(
             map_joy_event(s, JoyEvent::Axis0(-255)),
             (
-                JoyState {
+                Joy {
                     left: false,
                     right: false,
                     fire: false
@@ -850,7 +610,7 @@ mod tests {
         assert_eq!(
             map_joy_event(s, JoyEvent::Axis0(0)),
             (
-                JoyState {
+                Joy {
                     left: false,
                     right: false,
                     fire: false
@@ -861,7 +621,7 @@ mod tests {
         assert_eq!(
             map_joy_event(s, JoyEvent::Axis0(255)),
             (
-                JoyState {
+                Joy {
                     left: false,
                     right: false,
                     fire: false
@@ -872,7 +632,7 @@ mod tests {
         assert_eq!(
             map_joy_event(s, JoyEvent::Axis0(256)),
             (
-                JoyState {
+                Joy {
                     left: false,
                     right: true,
                     fire: false
@@ -883,7 +643,7 @@ mod tests {
         assert_eq!(
             map_joy_event(s, JoyEvent::Axis0(i16::MIN)),
             (
-                JoyState {
+                Joy {
                     left: true,
                     right: false,
                     fire: false
@@ -894,7 +654,7 @@ mod tests {
         assert_eq!(
             map_joy_event(s, JoyEvent::Axis0(i16::MAX)),
             (
-                JoyState {
+                Joy {
                     left: false,
                     right: true,
                     fire: false
@@ -909,7 +669,7 @@ mod tests {
         // button down: fire=true and a one-shot Key::Else input, left/right kept
         assert_eq!(
             map_joy_event(
-                JoyState {
+                Joy {
                     left: true,
                     right: false,
                     fire: false
@@ -917,7 +677,7 @@ mod tests {
                 JoyEvent::ButtonDown
             ),
             (
-                JoyState {
+                Joy {
                     left: true,
                     right: false,
                     fire: true
@@ -928,7 +688,7 @@ mod tests {
         // button up: fire=false, no one-shot input, left/right kept
         assert_eq!(
             map_joy_event(
-                JoyState {
+                Joy {
                     left: false,
                     right: true,
                     fire: true
@@ -936,7 +696,7 @@ mod tests {
                 JoyEvent::ButtonUp
             ),
             (
-                JoyState {
+                Joy {
                     left: false,
                     right: true,
                     fire: false
@@ -947,7 +707,7 @@ mod tests {
         // axis motion: fire preserved, no one-shot input
         assert_eq!(
             map_joy_event(
-                JoyState {
+                Joy {
                     left: false,
                     right: false,
                     fire: true
@@ -955,7 +715,7 @@ mod tests {
                 JoyEvent::Axis0(300)
             ),
             (
-                JoyState {
+                Joy {
                     left: false,
                     right: true,
                     fire: true

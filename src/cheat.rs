@@ -1,7 +1,6 @@
 use crate::common::Key;
 use crate::dispatch::Pending;
 use crate::game::{FIRSTLANDING, Game};
-use crate::game_main::system_is_key;
 
 const CHEAT_CODE: &[u8] = b"writetyper";
 
@@ -65,13 +64,13 @@ impl Game {
         let mut level: i32 = 0;
 
         for (i, &key) in LEVEL_KEYS.iter().enumerate() {
-            if system_is_key(key) {
+            if self.input.is_held(key) {
                 level = i32::try_from(i + 1).expect("LEVEL_KEYS index fits i32");
                 break;
             }
         }
 
-        if !system_is_key(Key::Enter) {
+        if !self.input.is_held(Key::Enter) {
             self.game_pause(false);
             return;
         }
@@ -80,7 +79,7 @@ impl Game {
             return;
         }
 
-        if system_is_key(Key::LShift) || system_is_key(Key::RShift) {
+        if self.input.is_held(Key::LShift) || self.input.is_held(Key::RShift) {
             level += 30;
         }
 
