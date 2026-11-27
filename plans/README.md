@@ -11,7 +11,11 @@ Read it first when judging whether a proposed change is worth making.
 
 ## Open
 
-None. New work (for example deeper per-room golden coverage beyond the
+| Document | State |
+|---|---|
+| [PLATFORM-SEAM.md](PLATFORM-SEAM.md) | **Open** (roadmap step 4, written at `6988cee`): a `Platform` trait with `SdlPlatform`/`ReplayPlatform`; game code reads a per-frame `FrameInput` instead of the `game_main` statics. Phases P1-P4 plus docs. |
+
+New work (for example deeper per-room golden coverage beyond the
 left-edge sweeps) needs a new plan document, not the reopening of a
 COMPLETE one.
 
