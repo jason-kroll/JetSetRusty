@@ -171,14 +171,14 @@ pub(crate) fn run_drawer(game: &mut Game) {
     match screen {
         Screen::Loader(LoaderPhase::Enter) => crate::loader::do_loader_drawer1(game),
         Screen::Loader(LoaderPhase::Bar) => crate::loader::do_loader_drawer2(game),
-        Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_drawer3(),
-        Screen::Codes => crate::codes::do_codes_drawer(),
-        Screen::Title(_) => crate::title::do_title_drawer(),
+        Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_drawer3(game),
+        Screen::Codes => crate::codes::do_codes_drawer(game),
+        Screen::Title(_) => crate::title::do_title_drawer(game),
         Screen::Game(GamePhase::Init | GamePhase::Play) => crate::game::do_game_drawer(game),
         Screen::Game(GamePhase::Pause) => crate::game::do_pause_drawer(game),
         Screen::Game(GamePhase::PausedDrawOnce) => crate::game::do_draw_once(game),
-        Screen::Die(_) => crate::die::die_drawer(),
-        Screen::GameOver(_) => crate::gameover::gameover_drawer(),
+        Screen::Die(_) => crate::die::die_drawer(game),
+        Screen::GameOver(_) => crate::gameover::gameover_drawer(game),
         Screen::Game(GamePhase::PauseCheat) => {}
     }
 }

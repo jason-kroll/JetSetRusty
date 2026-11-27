@@ -4,29 +4,25 @@ use crate::dispatch::{DiePhase, GameOverPhase, GamePhase, Pending, Screen};
 use crate::game::{Game, LIVES};
 use crate::game_main::system_border;
 use crate::video::{video_draw_sprite, video_pixel_ink_fill, video_pixel_paper_fill};
-use std::cell::Cell;
 
 use crate::miner::miner_restore;
 
 static DIE_BLANK: [u16; 16] = [0; 16];
-thread_local! {
-    static DIE_LEVEL: Cell<i32> = const { Cell::new(0) };
-}
 
-pub(crate) fn die_drawer() {
+pub(crate) fn die_drawer(game: &Game) {
     video_pixel_ink_fill(
         0,
         128 * WIDTH,
-        u8::try_from(DIE_LEVEL.with(Cell::get) >> 1).expect("die level 0..=15"),
+        u8::try_from(game.die_level >> 1).expect("die level 0..=15"),
     );
 }
 
 pub(crate) fn die_ticker(game: &mut Game) {
     // Upstream 7c1aed3: check before decrementing so dieLevel never falls
     // below zero (the old post-decrement left it at -1 on the final frame).
-    let level = DIE_LEVEL.with(Cell::get);
+    let level = game.die_level;
     if level > 0 {
-        DIE_LEVEL.with(|c| c.set(level - 1));
+        game.die_level = level - 1;
         return;
     }
 
@@ -50,7 +46,7 @@ pub(crate) fn die_ticker(game: &mut Game) {
 
 pub(crate) fn die_init(game: &mut Game) {
     game.lives -= 1;
-    DIE_LEVEL.with(|c| c.set(15));
+    game.die_level = 15;
     system_border(0x0);
     video_pixel_paper_fill(0, 128 * WIDTH, 0x0);
     let pan = game.miner.x;

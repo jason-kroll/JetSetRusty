@@ -7,8 +7,6 @@ use crate::miner::miner_draw_sprite;
 use crate::video::{
     video_draw_sprite, video_pixel_fill, video_pixel_paper_fill, video_write_large,
 };
-use std::cell::RefCell;
-
 static PLINTH_SPRITE: [u16; 16] = [
     14316, 30702, 0, 28662, 61431, 61431, 54619, 56251, 54619, 57339, 60791, 61175, 28022, 0,
     30702, 14316,
@@ -19,31 +17,32 @@ static BOOT_SPRITE: [u16; 16] = [
     15478,
 ];
 
-// File-local game-over state in one struct (private; thread-local).
-struct GameOverFx {
+// File-local game-over state in one struct (private fields; held by Game
+// since OWNED-GAME-STATE Phase 7b).
+pub(crate) struct GameOverFx {
     boot_ticks: i32,
     text_game: [u8; 18],
     text_over: [u8; 18],
 }
 
-thread_local! {
-    static GAMEOVER_FX: RefCell<GameOverFx> = const {
-        RefCell::new(GameOverFx {
+impl GameOverFx {
+    pub(crate) const fn new() -> Self {
+        Self {
             boot_ticks: 0,
             text_game: [
-                0x1, 0x0, 0x2, 0x0, b'G', b' ', 0x2, 0x0, b'a', b' ', 0x2, 0x0,
-                b'm', b' ', 0x2, 0x0, b'e', 0,
+                0x1, 0x0, 0x2, 0x0, b'G', b' ', 0x2, 0x0, b'a', b' ', 0x2, 0x0, b'm', b' ', 0x2,
+                0x0, b'e', 0,
             ],
             text_over: [
-                0x1, 0x0, 0x2, 0x0, b'O', b' ', 0x2, 0x0, b'v', b' ', 0x2, 0x0,
-                b'e', b' ', 0x2, 0x0, b'r', 0,
+                0x1, 0x0, 0x2, 0x0, b'O', b' ', 0x2, 0x0, b'v', b' ', 0x2, 0x0, b'e', b' ', 0x2,
+                0x0, b'r', 0,
             ],
-        })
-    };
+        }
+    }
 }
 
-pub(crate) fn gameover_drawer() {
-    let ticks = GAMEOVER_FX.with(|fx| fx.borrow().boot_ticks);
+pub(crate) fn gameover_drawer(game: &Game) {
+    let ticks = game.gameover_fx.boot_ticks;
     if ticks <= 96 {
         video_draw_sprite((ticks & 126) * WIDTH + 15 * 8, &BOOT_SPRITE, 0x0, 0x7);
         video_pixel_paper_fill(
@@ -57,11 +56,11 @@ pub(crate) fn gameover_drawer() {
         return;
     }
 
-    GAMEOVER_FX.with(|fx| {
-        let fx = fx.borrow();
+    {
+        let fx = &game.gameover_fx;
         video_write_large(7 * 8, 6 * 8, &fx.text_game[..]);
         video_write_large(18 * 8, 6 * 8, &fx.text_over[..]);
-    });
+    }
 }
 
 // Each letter is preceded by a 0x02 ink-control byte, so letter i's colour
@@ -83,14 +82,14 @@ fn scroll_text_inks(text: &mut [u8; 18], base: i32) -> i32 {
 }
 
 pub(crate) fn gameover_ticker(game: &mut Game) {
-    let reinit = GAMEOVER_FX.with(|fx| {
-        let mut fx = fx.borrow_mut();
+    let reinit = {
+        let fx = &mut game.gameover_fx;
         let ticks = fx.boot_ticks;
         let c = scroll_text_inks(&mut fx.text_game, ticks >> 2);
         scroll_text_inks(&mut fx.text_over, c);
         fx.boot_ticks += 1;
         fx.boot_ticks >= 256
-    });
+    };
 
     if reinit {
         game.dispatch
@@ -104,7 +103,7 @@ pub(crate) fn gameover_init(game: &mut Game) {
     // Upstream 783d7c1: draw Willy via Miner_DrawSprite with index 2.
     miner_draw_sprite(96 * WIDTH + 15 * 8, 0x0, 0x7, 2);
     video_draw_sprite(112 * WIDTH + 15 * 8, &PLINTH_SPRITE, 0x0, 0x2);
-    GAMEOVER_FX.with(|fx| fx.borrow_mut().boot_ticks = 0);
+    game.gameover_fx.boot_ticks = 0;
 
     audio_play(false);
     // Gameover is hard-panned stereo and ignores the pan argument.

@@ -14,7 +14,6 @@ use crate::audio::{Sfx, audio_sfx};
 use crate::common::WIDTH;
 use crate::game::{Game, GameMode, LIVES, MASTERBEDROOM, Miner};
 use crate::video::{video_draw_arrow, video_draw_robot, video_draw_sprite};
-use std::cell::RefCell;
 
 // C `POS(x, y)`: tile column x, pixel row y → videoPixel buffer offset.
 const fn pos(x: i32, y: i32) -> i32 {
@@ -1204,14 +1203,17 @@ static ROBOT_START: [[Robot; 8]; 60] = [
 ];
 
 // Live robot state for the current room (C `robotThis[8]`), in one struct.
-// Private to this module; the C `curRobot` cursor has no equivalent —
-// handlers receive their robot as a parameter instead.
-struct RobotsState {
+// Private fields, held by Game since OWNED-GAME-STATE Phase 7c; the C
+// `curRobot` cursor has no equivalent - handlers receive their robot as a
+// parameter instead.
+pub(crate) struct RobotsState {
     this: [Robot; 8],
 }
 
-thread_local! {
-    static ROBOTS: RefCell<RobotsState> = const { RefCell::new(RobotsState { this: [NOROBOT; 8] }) };
+impl RobotsState {
+    pub(crate) const fn new() -> Self {
+        Self { this: [NOROBOT; 8] }
+    }
 }
 
 // --- Movement handlers ------------------------------------------------------
@@ -1352,19 +1354,15 @@ pub(crate) fn robots_ticker(game: &mut Game) {
     // clock writes in do_game_ticker run after robots_ticker returns), so
     // this is unobservable versus loading inside each Maria step.
     let clock_ticks = game.clock_ticks;
-    ROBOTS.with(|robots| {
-        for robot in robots.borrow_mut().this.iter_mut() {
-            robot.step(&game.miner, clock_ticks);
-        }
-    });
+    for robot in game.robots.this.iter_mut() {
+        robot.step(&game.miner, clock_ticks);
+    }
 }
 
-pub(crate) fn robots_drawer() {
-    ROBOTS.with(|robots| {
-        for robot in robots.borrow().this.iter() {
-            robot.draw();
-        }
-    });
+pub(crate) fn robots_drawer(game: &Game) {
+    for robot in game.robots.this.iter() {
+        robot.draw();
+    }
 }
 
 fn robots_for(level: i32, maria_done: bool) -> [Robot; 8] {
@@ -1380,21 +1378,19 @@ fn robots_for(level: i32, maria_done: bool) -> [Robot; 8] {
     robots
 }
 
-pub(crate) fn robots_init(game: &Game) {
+pub(crate) fn robots_init(game: &mut Game) {
     let level = game.level;
     let maria_done = game.mode == GameMode::Maria;
-    ROBOTS.with(|robots| robots.borrow_mut().this = robots_for(level, maria_done));
+    game.robots.this = robots_for(level, maria_done);
 }
 
-pub(crate) fn robots_flush() {
+pub(crate) fn robots_flush(game: &mut Game) {
     // The Bathroom's toilet (slot 1) switches to its running frames (2 & 3).
-    ROBOTS.with(|robots| {
-        robots.borrow_mut().this[1].anim = FrameAnim {
-            toggle: 0, // slow down the animation
-            index: 2,
-            mask: 0b011,
-        };
-    });
+    game.robots.this[1].anim = FrameAnim {
+        toggle: 0, // slow down the animation
+        index: 2,
+        mask: 0b011,
+    };
 }
 
 pub(crate) fn robots_draw_cheat() {

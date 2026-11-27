@@ -20,7 +20,6 @@ use crate::game_main::{
 use crate::levels::{TileType, level_erase_item, level_get_tile_ramp, level_get_tile_type};
 use crate::misc::{Timer, timer_set, timer_update};
 use crate::video::{video_draw_miner, video_draw_sprite};
-use std::cell::RefCell;
 
 // Conveyor direction (game.h C_NONE/C_LEFT/C_RIGHT).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,9 +93,9 @@ static JUMP_INFO: [Jump; 18] = [
 
 static MINER_SEQUENCE: [usize; 8] = [0, 1, 2, 3, 7, 6, 5, 4];
 
-// File-local miner animation/save state (private; thread-local, no static
-// mut needed). One struct in one RefCell instead of four loose statics.
-struct MinerFx {
+// File-local miner animation/save state (private fields; held by Game
+// since OWNED-GAME-STATE Phase 7c).
+pub(crate) struct MinerFx {
     // base row into MINER_SPRITE (0 or 8)
     frame: usize,
     seq_index: u8,
@@ -105,18 +104,20 @@ struct MinerFx {
     store: Miner,
 }
 
-thread_local! {
-    static MINER_FX: RefCell<MinerFx> = RefCell::new(MinerFx {
-        frame: 0,
-        seq_index: 0,
-        timer: Timer {
-            rate: 0,
-            acc: 0,
-            remainder: 0,
-            divisor: 0,
-        },
-        store: Miner::default(),
-    });
+impl MinerFx {
+    pub(crate) fn new() -> Self {
+        Self {
+            frame: 0,
+            seq_index: 0,
+            timer: Timer {
+                rate: 0,
+                acc: 0,
+                remainder: 0,
+                divisor: 0,
+            },
+            store: Miner::default(),
+        }
+    }
 }
 
 // YALIGN macro from video.h.
@@ -124,20 +125,16 @@ const fn yalign(y: i32) -> i32 {
     4 | ((y & 4) >> 1) | (y & 2) | ((y & 1) << 1)
 }
 
-pub(crate) fn miner_set_seq(index: i32, speed: i32) {
-    MINER_FX.with(|fx| {
-        let mut fx = fx.borrow_mut();
-        timer_set(&mut fx.timer, 1, speed);
-        fx.seq_index = u8::try_from(index).expect("seq index 0..=7");
-    });
+pub(crate) fn miner_set_seq(game: &mut Game, index: i32, speed: i32) {
+    let fx = &mut game.miner_fx;
+    timer_set(&mut fx.timer, 1, speed);
+    fx.seq_index = u8::try_from(index).expect("seq index 0..=7");
 }
 
-pub(crate) fn miner_inc_seq() {
-    MINER_FX.with(|fx| {
-        let mut fx = fx.borrow_mut();
-        let next = u8::try_from(timer_update(&mut fx.timer)).expect("timer delta fits u8");
-        fx.seq_index = fx.seq_index.wrapping_add(next) & 7;
-    });
+pub(crate) fn miner_inc_seq(game: &mut Game) {
+    let fx = &mut game.miner_fx;
+    let next = u8::try_from(timer_update(&mut fx.timer)).expect("timer delta fits u8");
+    fx.seq_index = fx.seq_index.wrapping_add(next) & 7;
 }
 
 // Upstream Miner_DrawSprite: minerSequence[index & 7].
@@ -147,20 +144,15 @@ pub(crate) fn miner_draw_sprite(pos: i32, paper: u8, ink: u8, index: i32) {
 }
 
 pub(crate) fn miner_restore(game: &mut Game) {
-    MINER_FX.with(|fx| {
-        // Deliberate copy: the respawn snapshot. Explicit clone because
-        // Miner is Clone but not Copy (Phase 5 hardening).
-        game.miner = fx.borrow().store.clone();
-    });
+    // Deliberate copy: the respawn snapshot. Explicit clone because
+    // Miner is Clone but not Copy (Phase 5 hardening).
+    game.miner = game.miner_fx.store.clone();
 }
 
-pub(crate) fn miner_save(game: &Game) {
-    MINER_FX.with(|fx| {
-        let mut fx = fx.borrow_mut();
-        // Deliberate copy: the respawn snapshot (explicit clone, see above).
-        fx.store = game.miner.clone();
-        fx.frame = if game.level == NIGHTMAREROOM { 8 } else { 0 };
-    });
+pub(crate) fn miner_save(game: &mut Game) {
+    // Deliberate copy: the respawn snapshot (explicit clone, see above).
+    game.miner_fx.store = game.miner.clone();
+    game.miner_fx.frame = if game.level == NIGHTMAREROOM { 8 } else { 0 };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -570,7 +562,7 @@ pub(crate) fn miner_drawer(game: &mut Game) {
         }
     }
 
-    let row = MINER_FX.with(|fx| fx.borrow().frame)
+    let row = game.miner_fx.frame
         + game
             .miner
             .dir

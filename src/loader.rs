@@ -5,22 +5,21 @@ use crate::game::Game;
 use crate::game_main::system_border;
 use crate::video::{video_pixel_paper_fill, video_text_width, video_write, video_write_large};
 
-use std::cell::RefCell;
-
-// File-local loader state in one struct (private; thread-local).
-struct LoaderFx {
+// File-local loader state in one struct (private fields; held by Game
+// since OWNED-GAME-STATE Phase 7b).
+pub(crate) struct LoaderFx {
     ticks: u32,
     // \x01\x07 = set paper 7, \x02\x02 = set ink 2 (colors flip with videoFlash)
     text: [u8; 25],
 }
 
-thread_local! {
-    static LOADER_FX: RefCell<LoaderFx> = const {
-        RefCell::new(LoaderFx {
+impl LoaderFx {
+    pub(crate) const fn new() -> Self {
+        Self {
             ticks: 0,
             text: *b"\x01\x07\x02\x02JetSet Willy Loading\0",
-        })
-    };
+        }
+    }
 }
 
 // Offsets of the paper/ink control-pair arguments inside LoaderFx::text.
@@ -34,8 +33,8 @@ pub(crate) fn do_loader_responder(game: &mut Game) {
 
 pub(crate) fn do_loader_ticker(game: &mut Game) {
     // Matches C's post-increment: transition when value was 256
-    let ticks = LOADER_FX.with(|fx| {
-        let mut fx = fx.borrow_mut();
+    let ticks = {
+        let fx = &mut game.loader_fx;
         if game.flash {
             fx.text[PAPER_ARG_SLOT] = 7;
             fx.text[INK_ARG_SLOT] = 2;
@@ -46,14 +45,14 @@ pub(crate) fn do_loader_ticker(game: &mut Game) {
         let ticks = fx.ticks;
         fx.ticks += 1;
         ticks
-    });
+    };
     if ticks == 256 {
         game.dispatch.queue_pending(Pending::Enter(Screen::Codes));
     }
 }
 
-pub(crate) fn do_loader_drawer3() {
-    LOADER_FX.with(|fx| video_write_large(6 * 8, 11 * 8, &fx.borrow().text[..]));
+pub(crate) fn do_loader_drawer3(game: &Game) {
+    video_write_large(6 * 8, 11 * 8, &game.loader_fx.text[..]);
 }
 
 pub(crate) fn do_loader_drawer2(game: &mut Game) {
@@ -74,7 +73,7 @@ pub(crate) fn do_loader_drawer2(game: &mut Game) {
             );
     }
 
-    do_loader_drawer3();
+    do_loader_drawer3(game);
 
     game.dispatch.set_screen(Screen::Loader(LoaderPhase::Ready));
 }

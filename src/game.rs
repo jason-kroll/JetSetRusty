@@ -10,17 +10,22 @@ use crate::video::{
 use crate::common::{Key, WIDTH};
 
 use crate::cheat::{CheatHandler, cheat_code_entry, cheat_handler, cheat_level_select};
+use crate::codes::CodesState;
 use crate::dispatch::{Dispatch, GameOverPhase, GamePhase, Pending, Screen, TitlePhase};
 use crate::game_main::{TICKRATE, system_border};
+use crate::gameover::GameOverFx;
 use crate::levels::level_init;
+use crate::loader::LoaderFx;
 use crate::miner::{
-    miner_draw_sprite, miner_drawer, miner_inc_seq, miner_save, miner_set_seq, miner_ticker,
+    MinerFx, miner_draw_sprite, miner_drawer, miner_inc_seq, miner_save, miner_set_seq,
+    miner_ticker,
 };
 use crate::misc::{timer_set, timer_update};
-use crate::robots::{robots_draw_cheat, robots_drawer, robots_flush, robots_init, robots_ticker};
-use crate::rope::rope_init;
-
-use std::cell::Cell;
+use crate::robots::{
+    RobotsState, robots_draw_cheat, robots_drawer, robots_flush, robots_init, robots_ticker,
+};
+use crate::rope::{RopeState, rope_init};
+use crate::title::TitleFx;
 
 // Public constants (from state.h)
 pub(crate) const LIVES: usize = (18 * 8 + 4) * WIDTH as usize + 4;
@@ -40,13 +45,6 @@ pub(crate) const THEBEACH: i32 = 57;
 
 // life ink colors for drawing lives
 const LIFE_INK: [u8; 7] = [0x2, 0x4, 0x6, 0x1, 0x3, 0x5, 0x7];
-
-// Set when the clock display needs a redraw on the next game drawer pass;
-// cleared by do_draw_clock after drawing. Was the DO_CLOCK_UPDATE fn-pointer
-// slot.
-thread_local! {
-    static CLOCK_REDRAW: Cell<bool> = const { Cell::new(false) };
-}
 
 // Probably a lot of functions go here!
 // Enums (from state.h)
@@ -114,9 +112,10 @@ pub(crate) struct Miner {
 }
 
 /// The owned world (plans/OWNED-GAME-STATE.md). Phases 2-5 moved every
-/// piece of shared state in (rng, dispatch, scalars, clocks, the
-/// Willy-adjacent atomics, and finally the miner); Phase 6 only retires
-/// the last doc references.
+/// piece of GAME_STATE's shared state in (rng, dispatch, scalars, clocks,
+/// the Willy-adjacent atomics, and finally the miner); Part 2 (Phases
+/// 7-8) folds in the remaining per-module thread-locals and the video
+/// buffer.
 pub(crate) struct Game {
     pub(crate) rng: GlibcRand,
     pub(crate) dispatch: Dispatch,
@@ -143,6 +142,29 @@ pub(crate) struct Game {
     pub(crate) miner_attr_split: i32,
     // Willy himself (Phase 5): a plain field now, the Mutex is gone.
     pub(crate) miner: Miner,
+    // Phase 7a: the former scalar thread-locals and fn-local static.
+    // clock_redraw was the DO_CLOCK_UPDATE fn-pointer slot: set when the
+    // clock display needs a redraw, cleared by do_draw_clock after drawing.
+    pub(crate) clock_redraw: bool,
+    // The death-animation dim level (C's dieLevel): die_init re-seeds 15,
+    // die_drawer draws level >> 1, die_ticker decrements.
+    pub(crate) die_level: i32,
+    // Cheat-code progress (C's cheatPos): a process-lifetime static in C,
+    // never reset per game, so it lives on Game and game_game_reset must
+    // not touch it. The `cheat` golden pins cheat_enabled's persistence
+    // across games; it never re-reads cheat_pos once the word completes.
+    pub(crate) cheat_pos: usize,
+    // Phase 7b: the per-screen thread-locals. Each type stays in its own
+    // module with private fields; Game just holds the value.
+    pub(crate) loader_fx: LoaderFx,
+    pub(crate) codes: CodesState,
+    pub(crate) title_fx: TitleFx,
+    pub(crate) gameover_fx: GameOverFx,
+    // Phase 7c: the gameplay thread-locals, types still owned by their
+    // modules with private fields.
+    pub(crate) miner_fx: MinerFx,
+    pub(crate) robots: RobotsState,
+    pub(crate) rope: RopeState,
 }
 
 impl Game {
@@ -175,6 +197,16 @@ impl Game {
             miner_willy_rope: 0,
             miner_attr_split: 6,
             miner: Miner::default(),
+            clock_redraw: false,
+            die_level: 0,
+            cheat_pos: 0,
+            loader_fx: LoaderFx::new(),
+            codes: CodesState::new(),
+            title_fx: TitleFx::new(),
+            gameover_fx: GameOverFx::new(),
+            miner_fx: MinerFx::new(),
+            robots: RobotsState::new(),
+            rope: RopeState::new(),
         }
     }
 }
@@ -237,7 +269,7 @@ const LEVEL_BORDER: [i32; 60] = [
 pub(crate) fn game_init_room(game: &mut Game) {
     level_init(game.level);
     robots_init(game);
-    rope_init(game.level);
+    rope_init(game);
 
     let current_level = game.level;
 
@@ -339,7 +371,7 @@ pub(crate) fn do_game_drawer(game: &mut Game) {
     // the flushing toilet) are drawn in GM_TOILET mode; only miner/rope/clock
     // are skipped, so Willy visibly disappears into the toilet during the flush.
     level_drawer(game.flash);
-    robots_drawer();
+    robots_drawer(game);
 
     if game.music {
         game_draw_lives(game);
@@ -354,7 +386,7 @@ pub(crate) fn do_game_drawer(game: &mut Game) {
     miner_drawer(game);
     rope::rope_draw(game);
 
-    if CLOCK_REDRAW.with(Cell::get) {
+    if game.clock_redraw {
         do_draw_clock(game);
     }
 }
@@ -369,7 +401,7 @@ const CLOCK_MINUTE_TENS_SLOT: usize = 13;
 const CLOCK_MINUTE_ONES_SLOT: usize = 16;
 const CLOCK_AM_PM_SLOT: usize = 19;
 
-pub(crate) fn do_draw_clock(game: &Game) {
+pub(crate) fn do_draw_clock(game: &mut Game) {
     let mut text: Vec<u8> = vec![
         0x1, 0x0, 0x2, 0x7, b' ', 0x2, 0x6, b' ', 0x2, 0x5, b':', 0x2, 0x4, b' ', 0x2, 0x3, b' ',
         0x2, 0x2, b' ', 0x2, 0x1, b'm', 0,
@@ -390,7 +422,7 @@ pub(crate) fn do_draw_clock(game: &Game) {
         i32::try_from(STATUS).expect("STATUS row fits i32"),
         &text[..],
     );
-    CLOCK_REDRAW.with(|c| c.set(false));
+    game.clock_redraw = false;
 }
 
 pub(crate) fn do_pause_ticker(game: &mut Game) {
@@ -418,7 +450,7 @@ pub(crate) fn game_game_reset(game: &mut Game) {
     game.score_clock = ClockTime::default();
 
     // DoClockUpdate = do_draw_clock
-    CLOCK_REDRAW.with(|c| c.set(true));
+    game.clock_redraw = true;
 
     // gameClockTicks = 0
     game.clock_ticks = 0;
@@ -430,7 +462,7 @@ pub(crate) fn game_game_reset(game: &mut Game) {
     game.pause_anim = 0;
 
     // miner_set_seq(0, 20)
-    miner_set_seq(0, 20);
+    miner_set_seq(game, 0, 20);
 
     // gameLives = 7
     game.lives = 7;
@@ -544,7 +576,7 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
 
     // Miner animation
     if game.music {
-        miner_inc_seq();
+        miner_inc_seq(game);
     }
 
     // Update game frame
@@ -578,7 +610,7 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
 
         if game.miner.x == 224 && game.level == THEBATHROOM {
             game.mode = GameMode::Toilet;
-            robots_flush();
+            robots_flush(game);
             game.clock_ticks = 0;
         }
         return;
@@ -594,7 +626,7 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
     }
 
     // Tick rope
-    rope::rope_tick();
+    rope::rope_tick(game);
 
     // Tick clock
     clock_ticker(game);
@@ -645,7 +677,7 @@ pub(crate) fn clock_ticker(game: &mut Game) {
             .queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));
     }
 
-    CLOCK_REDRAW.with(|c| c.set(true));
+    game.clock_redraw = true;
 }
 
 pub(crate) fn game_draw_lives(game: &Game) {
@@ -663,7 +695,7 @@ pub(crate) fn game_draw_lives(game: &Game) {
     }
 }
 
-pub(crate) fn game_draw_status(game: &Game) {
+pub(crate) fn game_draw_status(game: &mut Game) {
     // video_pixel_paper_fill(128 * WIDTH, 64 * WIDTH, 0x0);
     video_pixel_paper_fill(128 * WIDTH, 64 * WIDTH, 0x0);
 

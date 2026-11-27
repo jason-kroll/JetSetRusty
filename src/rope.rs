@@ -7,7 +7,6 @@ use crate::levels::level_dir;
 use crate::video::{
     VIDEO_PIXEL, buf_index, video_draw_rope_seg, video_draw_rope_seg_inner, video_pixel_has_willy,
 };
-use std::cell::RefCell;
 
 const ROPE_SEGS: i32 = 33;
 
@@ -147,10 +146,10 @@ impl SwingDir {
 }
 
 // ----------------------------------------------------------------------------
-// Rope state — main-thread-only, plain fields behind a thread-local RefCell
+// Rope state - main-thread-only, plain fields held by Game (Phase 7c)
 // ----------------------------------------------------------------------------
 
-struct RopeState {
+pub(crate) struct RopeState {
     dir: SwingDir,
     pos: i32,
     hold: bool,
@@ -166,13 +165,9 @@ struct RopeState {
     active: bool,
 }
 
-thread_local! {
-    // Nothing outside the main thread reads the rope state (the audio
-    // thread uses AUDIO_STATE exclusively - AGENTS.md Audio Model), so
-    // plain fields behind a thread-local RefCell, the same pattern as
-    // robots.rs's robot state.
-    static ROPE: RefCell<RopeState> = const {
-        RefCell::new(RopeState {
+impl RopeState {
+    pub(crate) const fn new() -> Self {
+        Self {
             dir: SwingDir::Left,
             pos: 0,
             hold: false,
@@ -180,21 +175,21 @@ thread_local! {
             side: false,
             ink: 0,
             active: false,
-        })
-    };
+        }
+    }
 }
 
 /// Tick the rope if the current room has one (called from the game ticker).
-pub(crate) fn rope_tick() {
-    if ROPE.with(|s| s.borrow().active) {
-        do_rope_ticker();
+pub(crate) fn rope_tick(game: &mut Game) {
+    if game.rope.active {
+        do_rope_ticker(game);
     }
 }
 
 /// Draw the rope if the current room has one (called from the game drawer,
 /// which owns the Game).
 pub(crate) fn rope_draw(game: &mut Game) {
-    if ROPE.with(|s| s.borrow().active) {
+    if game.rope.active {
         do_rope_drawer(game);
     }
 }
@@ -204,8 +199,8 @@ pub(crate) fn rope_draw(game: &mut Game) {
 // ----------------------------------------------------------------------------
 
 fn do_rope_drawer(game: &mut Game) {
-    ROPE.with(|state| {
-        let mut rope = state.borrow_mut();
+    let rope = &mut game.rope;
+    {
         let data_idx = usize::try_from(rope.pos).expect("rope pos >= 0");
         let ink = rope.ink;
 
@@ -288,48 +283,44 @@ fn do_rope_drawer(game: &mut Game) {
                 game.miner.air = 0;
             }
         }
-    });
+    }
 }
 
-fn do_rope_ticker() {
-    ROPE.with(|state| {
-        let mut rope = state.borrow_mut();
-        let dir = rope.dir;
-        let side = rope.side;
-        let step = dir.step_sign(side) * 2;
+fn do_rope_ticker(game: &mut Game) {
+    let rope = &mut game.rope;
+    let dir = rope.dir;
+    let side = rope.side;
+    let step = dir.step_sign(side) * 2;
 
-        let new_pos = rope.pos + step;
-        rope.pos = new_pos;
+    let new_pos = rope.pos + step;
+    rope.pos = new_pos;
 
-        if new_pos < 16 {
-            rope.pos = new_pos + step;
-        } else if new_pos == 54 {
-            rope.dir = dir.opposite();
-        }
-    });
+    if new_pos < 16 {
+        rope.pos = new_pos + step;
+    } else if new_pos == 54 {
+        rope.dir = dir.opposite();
+    }
 }
 
-pub(crate) fn rope_init(level: i32) {
-    let (x, ink) = match level {
+pub(crate) fn rope_init(game: &mut Game) {
+    let (x, ink) = match game.level {
         QUIRKAFLEEG => (16, 6),
         ONTHEROOF => (16, 4),
         COLDSTORE => (16, 6),
         SWIMMINGPOOL => (16, 7),
         THEBEACH => (14, 5),
         _ => {
-            ROPE.with(|s| s.borrow_mut().active = false);
+            game.rope.active = false;
             return;
         }
     };
 
-    ROPE.with(|state| {
-        let mut rope = state.borrow_mut();
-        rope.x = x;
-        rope.ink = ink;
-        rope.dir = SwingDir::Left; // C: ropeDir = 0
-        rope.pos = 34;
-        rope.side = false;
-        rope.hold = false;
-        rope.active = true;
-    });
+    let rope = &mut game.rope;
+    rope.x = x;
+    rope.ink = ink;
+    rope.dir = SwingDir::Left; // C: ropeDir = 0
+    rope.pos = 34;
+    rope.side = false;
+    rope.hold = false;
+    rope.active = true;
 }

@@ -9,7 +9,6 @@ use crate::robots::robots_draw_cheat;
 use crate::video::{
     tile_2_pixel, video_cycle_colours, video_pixel_fill, video_write, video_write_large,
 };
-use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 
 const THEBATHROOM: i32 = 33;
@@ -23,23 +22,24 @@ static TITLE_JSW: [i32; 100] = [
     464, 466, 467, 468, 471,
 ];
 
-// File-local title-screen state in one struct (private; thread-local).
-struct TitleFx {
+// File-local title-screen state in one struct (private fields; held by
+// Game since OWNED-GAME-STATE Phase 7b).
+pub(crate) struct TitleFx {
     text_jsw: [u8; 6],
     text_pos: i32,
     text_frame: i32,
     colour_cycle: u8,
 }
 
-thread_local! {
-    static TITLE_FX: RefCell<TitleFx> = const {
-        RefCell::new(TitleFx {
+impl TitleFx {
+    pub(crate) const fn new() -> Self {
+        Self {
             text_jsw: [b'\x01', b'\x02', b'\x02', b'\x0b', b'\x14', 0],
             text_pos: 0,
             text_frame: 0,
             colour_cycle: 0,
-        })
-    };
+        }
+    }
 }
 
 static TEXT_TICKER: &[u8] = b"      Press ENTER to Start                                JET-SET WILLY by Matthew Smith   1984 SOFTWARE PROJECTS Ltd                                Guide Willy to collect all the items around the house before Midnight so Maria will let you get to your bed                                Press ENTER to Start      \0";
@@ -84,21 +84,19 @@ pub(crate) fn game_start(game: &mut Game) {
 
 pub(crate) fn do_title_ticker(game: &mut Game) {
     if audio_music_playing() {
-        TITLE_FX.with(|fx| {
-            let mut fx = fx.borrow_mut();
-            if game.flash {
-                fx.text_jsw[PAPER_ARG_SLOT] = b'\x0b';
-                fx.text_jsw[INK_ARG_SLOT] = b'\x02';
-            } else {
-                fx.text_jsw[PAPER_ARG_SLOT] = b'\x02';
-                fx.text_jsw[INK_ARG_SLOT] = b'\x0b';
-            }
-        });
+        let fx = &mut game.title_fx;
+        if game.flash {
+            fx.text_jsw[PAPER_ARG_SLOT] = b'\x0b';
+            fx.text_jsw[INK_ARG_SLOT] = b'\x02';
+        } else {
+            fx.text_jsw[PAPER_ARG_SLOT] = b'\x02';
+            fx.text_jsw[INK_ARG_SLOT] = b'\x0b';
+        }
         return;
     }
 
-    let reinit = TITLE_FX.with(|fx| {
-        let mut fx = fx.borrow_mut();
+    let reinit = {
+        let fx = &mut game.title_fx;
         fx.colour_cycle = COLOUR_CYCLE_ADJ[usize::from(fx.colour_cycle)];
         if fx.text_pos < i32::try_from(TEXT_END).expect("TEXT_END fits i32") {
             if fx.text_frame < 6 {
@@ -111,28 +109,26 @@ pub(crate) fn do_title_ticker(game: &mut Game) {
         } else {
             true
         }
-    });
+    };
     if reinit {
         game.dispatch
             .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
     }
 }
 
-pub(crate) fn do_title_drawer() {
+pub(crate) fn do_title_drawer(game: &Game) {
     if audio_music_playing() {
-        TITLE_FX.with(|fx| {
-            let text_jsw = &fx.borrow().text_jsw;
-            for &tile in TITLE_JSW.iter() {
-                video_write(tile_2_pixel(tile), &text_jsw[..]);
-            }
-        });
+        let text_jsw = &game.title_fx.text_jsw;
+        for &tile in TITLE_JSW.iter() {
+            video_write(tile_2_pixel(tile), &text_jsw[..]);
+        }
         return;
     }
 
-    let (colour_cycle, text_frame, text_pos) = TITLE_FX.with(|fx| {
-        let fx = fx.borrow();
+    let (colour_cycle, text_frame, text_pos) = {
+        let fx = &game.title_fx;
         (fx.colour_cycle, fx.text_frame, fx.text_pos)
-    });
+    };
     if colour_cycle == 1 {
         system_border(video_cycle_colours());
     }
@@ -216,12 +212,12 @@ pub(crate) fn do_title_init(game: &mut Game) {
     video_write_large(0, 0, b"\x01\x00\x02\x04\0");
     video_write_large(0, 19 * 8, TEXT_TICKER);
 
-    TITLE_FX.with(|fx| {
-        let mut fx = fx.borrow_mut();
+    {
+        let fx = &mut game.title_fx;
         fx.text_pos = 0;
         fx.text_frame = -1;
         fx.colour_cycle = 1;
-    });
+    }
 
     audio_music(MusicScore::Title, true);
 

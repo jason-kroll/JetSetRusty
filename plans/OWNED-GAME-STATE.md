@@ -677,8 +677,10 @@ Change, one commit per module or per small group:
   `CLOCK_REDRAW`, `TEXT_INK` (or leave that one for Phase 8), and the
   fn-local `CHEAT_POS` (cheat.rs:111).
 - `CHEAT_POS` is easy to miss: it's world state hiding inside a
-  function body. The `cheat` golden pins its persistence across games,
-  so it must live in `Game`, not be reset per game.
+  function body. It must live in `Game`, not be reset per game (C's
+  cheatPos is process-lifetime). Note the `cheat` golden pins
+  cheat_enabled's cross-game persistence, not cheat_pos's: it never
+  re-reads cheat_pos once the code word completes.
 - Each type stays in its module with private fields. `Game` gets
   `pub(crate) robots: RobotsState`, etc.
 

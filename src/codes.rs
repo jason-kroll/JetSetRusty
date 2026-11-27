@@ -2,34 +2,36 @@
 
 use crate::common::Key::{Enter, Escape, K1, K2, K3, K4};
 use crate::common::{HEIGHT, Key, WIDTH};
-use crate::dispatch::{Pending, Screen, TitlePhase};
+use crate::dispatch::{Dispatch, Pending, Screen, TitlePhase};
 use crate::game::Game;
 use crate::game_main::{do_quit, system_border};
 use crate::rng::GlibcRand;
 
 use crate::video::{video_draw_robot, video_pixel_fill, video_write, video_write_large};
-use std::cell::RefCell;
-
-thread_local! {
-    static CODES_STATE: RefCell<CodesState> = const { RefCell::new(CodesState::new()) };
-}
 
 pub(crate) fn do_codes_responder(game: &mut Game, key: Key) {
-    CODES_STATE.with(|c| c.borrow_mut().do_codes_responder(key, game));
+    let Game {
+        codes,
+        dispatch,
+        rng,
+        ..
+    } = game;
+    codes.do_codes_responder(key, dispatch, rng);
 }
 
 pub(crate) fn do_codes_ticker(game: &mut Game) {
-    CODES_STATE.with(|c| c.borrow_mut().do_codes_ticker(game));
+    game.codes.do_codes_ticker(game.flash);
 }
 
-pub(crate) fn do_codes_drawer() {
-    CODES_STATE.with(|c| c.borrow_mut().do_codes_drawer());
+pub(crate) fn do_codes_drawer(game: &mut Game) {
+    game.codes.do_codes_drawer();
 }
 
 /// The codes screen's enter work, run when Pending::Enter(Screen::Codes) is
 /// consumed; the screen itself is installed by the dispatcher.
 pub(crate) fn codes_enter(game: &mut Game) {
-    CODES_STATE.with(|c| c.borrow_mut().codes_enter(&mut game.rng));
+    let Game { codes, rng, .. } = game;
+    codes.codes_enter(rng);
 }
 
 pub(crate) struct CodesState {
@@ -115,8 +117,8 @@ impl CodesState {
         self.key = CodesKey::Idle;
     }
 
-    fn do_codes_ticker(&mut self, game: &Game) {
-        if game.flash {
+    fn do_codes_ticker(&mut self, flash: bool) {
+        if flash {
             self.cell[CELL_PAPER_CTRL] = 0x02;
             self.cell[CELL_INK_CTRL] = 0x01;
         } else {
@@ -135,7 +137,7 @@ impl CodesState {
     }
 
     // b"" byte-string literals carry the interior nul bytes these control strings need
-    fn do_codes_responder(&mut self, key: Key, game: &mut Game) {
+    fn do_codes_responder(&mut self, key: Key, dispatch: &mut Dispatch, rng: &mut GlibcRand) {
         match key {
             K1 => self.key = CodesKey::Digit(1), // blue
             K2 => self.key = CodesKey::Digit(2), // red
@@ -153,8 +155,7 @@ impl CodesState {
                     | self.code_val(3, 0);
 
                 if entered == self.needed {
-                    game.dispatch
-                        .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
+                    dispatch.queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
                     return;
                 }
 
@@ -169,7 +170,7 @@ impl CodesState {
                     b"\x01\x00\x02\x05Sorry, try code at location     \x00",
                 );
                 self.attempt = Attempt::Second;
-                self.get_code(&mut game.rng);
+                self.get_code(rng);
             }
 
             Escape => do_quit(),
