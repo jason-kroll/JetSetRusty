@@ -5,7 +5,7 @@
 // reads a fresh copy of the screen and writes go through the two methods.
 //
 // Timing contract (pinned by the tests below and by the golden replays):
-// `pending` is consumed once, at the top of a frame (game_frame's step 1);
+// `pending` is consumed once, at the top of a frame (Game::frame step 1);
 // `screen` writes are visible to the next handler read, which may be later
 // in the same frame — a write made from a responder is seen by the same
 // frame's ticker/drawer, while a queued pending only fires on the next frame.
@@ -110,7 +110,7 @@ impl Dispatch {
     }
 }
 
-/// Consume and run the queued pending command, if any (game_frame step 1).
+/// Consume and run the queued pending command, if any (Game::frame step 1).
 pub(crate) fn run_pending(game: &mut Game) {
     let p = game.dispatch.pending.take();
     let Some(p) = p else { return };
@@ -118,24 +118,24 @@ pub(crate) fn run_pending(game: &mut Game) {
         Pending::Enter(s) => {
             game.dispatch.set_screen(s);
             if let Screen::Codes = s {
-                crate::codes::codes_enter(game);
+                game.codes_enter();
             }
         }
-        Pending::StartGame => crate::title::game_start(game),
+        Pending::StartGame => game.game_start(),
         Pending::ReinitRoom => {
             game.game_init_room();
         }
     }
 }
 
-/// Run the current screen's responder (game_frame step 2, once per input
+/// Run the current screen's responder (Game::frame step 2, once per input
 /// key). The key is passed in, not stored: no ticker or drawer reads it.
 pub(crate) fn run_responder(game: &mut Game, key: Key) {
     let screen = game.dispatch.screen;
     match screen {
-        Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_responder(game),
-        Screen::Codes => crate::codes::do_codes_responder(game, key),
-        Screen::Title(_) => crate::title::do_title_responder(game, key),
+        Screen::Loader(LoaderPhase::Ready) => game.do_loader_responder(),
+        Screen::Codes => game.do_codes_responder(key),
+        Screen::Title(_) => game.do_title_responder(key),
         Screen::Game(_) => game.do_game_responder(key),
         Screen::Loader(LoaderPhase::Enter | LoaderPhase::Bar)
         | Screen::Die(_)
@@ -143,42 +143,42 @@ pub(crate) fn run_responder(game: &mut Game, key: Key) {
     }
 }
 
-/// Run the current screen's ticker (game_frame step 4).
+/// Run the current screen's ticker (Game::frame step 4).
 pub(crate) fn run_ticker(game: &mut Game) {
     let screen = game.dispatch.screen;
     match screen {
-        Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_ticker(game),
-        Screen::Codes => crate::codes::do_codes_ticker(game),
-        Screen::Title(TitlePhase::Init) => crate::title::do_title_init(game),
-        Screen::Title(TitlePhase::Scroll) => crate::title::do_title_ticker(game),
+        Screen::Loader(LoaderPhase::Ready) => game.do_loader_ticker(),
+        Screen::Codes => game.do_codes_ticker(),
+        Screen::Title(TitlePhase::Init) => game.do_title_init(),
+        Screen::Title(TitlePhase::Scroll) => game.do_title_ticker(),
         Screen::Game(GamePhase::Init) => {
             game.game_init_room();
         }
         Screen::Game(GamePhase::Play) => game.do_game_ticker(),
         Screen::Game(GamePhase::Pause) => game.do_pause_ticker(),
-        Screen::Die(DiePhase::Init) => crate::die::die_init(game),
-        Screen::Die(DiePhase::Anim) => crate::die::die_ticker(game),
-        Screen::GameOver(GameOverPhase::Init) => crate::gameover::gameover_init(game),
-        Screen::GameOver(GameOverPhase::Run) => crate::gameover::gameover_ticker(game),
+        Screen::Die(DiePhase::Init) => game.die_init(),
+        Screen::Die(DiePhase::Anim) => game.die_ticker(),
+        Screen::GameOver(GameOverPhase::Init) => game.gameover_init(),
+        Screen::GameOver(GameOverPhase::Run) => game.gameover_ticker(),
         Screen::Loader(LoaderPhase::Enter | LoaderPhase::Bar)
         | Screen::Game(GamePhase::PauseCheat | GamePhase::PausedDrawOnce) => {}
     }
 }
 
-/// Run the current screen's drawer (game_frame step 5).
+/// Run the current screen's drawer (Game::frame step 5).
 pub(crate) fn run_drawer(game: &mut Game) {
     let screen = game.dispatch.screen;
     match screen {
-        Screen::Loader(LoaderPhase::Enter) => crate::loader::do_loader_drawer1(game),
-        Screen::Loader(LoaderPhase::Bar) => crate::loader::do_loader_drawer2(game),
-        Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_drawer3(game),
-        Screen::Codes => crate::codes::do_codes_drawer(game),
-        Screen::Title(_) => crate::title::do_title_drawer(game),
+        Screen::Loader(LoaderPhase::Enter) => game.do_loader_drawer1(),
+        Screen::Loader(LoaderPhase::Bar) => game.do_loader_drawer2(),
+        Screen::Loader(LoaderPhase::Ready) => game.do_loader_drawer3(),
+        Screen::Codes => game.do_codes_drawer(),
+        Screen::Title(_) => game.do_title_drawer(),
         Screen::Game(GamePhase::Init | GamePhase::Play) => game.do_game_drawer(),
         Screen::Game(GamePhase::Pause) => game.do_pause_drawer(),
         Screen::Game(GamePhase::PausedDrawOnce) => game.do_draw_once(),
-        Screen::Die(_) => crate::die::die_drawer(game),
-        Screen::GameOver(_) => crate::gameover::gameover_drawer(game),
+        Screen::Die(_) => game.die_drawer(),
+        Screen::GameOver(_) => game.gameover_drawer(),
         Screen::Game(GamePhase::PauseCheat) => {}
     }
 }

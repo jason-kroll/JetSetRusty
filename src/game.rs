@@ -6,7 +6,7 @@ use crate::video::Video;
 
 use crate::common::{Key, WIDTH};
 
-use crate::cheat::{CheatHandler, cheat_code_entry, cheat_handler, cheat_level_select};
+use crate::cheat::CheatHandler;
 use crate::codes::CodesState;
 use crate::dispatch::{Dispatch, GameOverPhase, GamePhase, Pending, Screen, TitlePhase};
 use crate::game_main::TICKRATE;
@@ -360,9 +360,9 @@ impl Game {
             Key::Escape => self
                 .dispatch
                 .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init))),
-            _ => match cheat_handler(self) {
-                CheatHandler::LevelSelect => cheat_level_select(self),
-                CheatHandler::CodeEntry => cheat_code_entry(self, key),
+            _ => match self.cheat_handler() {
+                CheatHandler::LevelSelect => self.cheat_level_select(),
+                CheatHandler::CodeEntry => self.cheat_code_entry(key),
             },
         }
     }
@@ -751,6 +751,36 @@ impl Game {
 
         // C: GameDrawLives();
         self.game_draw_lives();
+    }
+}
+
+impl Game {
+    // Run one game tick: the pending one-shot (dispatch step 1), then each
+    // pending input through the current screen's responder (step 2), then the
+    // screen's ticker (step 4) and drawer (step 5). `next_input` yields each
+    // input event queued since the last tick (Key::None for events that aren't
+    // game input) and None once the queue is empty. Shared by live play and
+    // replay so both run the exact same frame logic. The four reads happen at
+    // exactly these points, in this order — a screen write from an earlier
+    // phase is visible later in the same frame, and a queued pending only on
+    // the next frame (see dispatch.rs). The dispatch run_* stay free fns
+    // (METHODS.md Rule C), so they are called with self here.
+    pub(crate) fn frame(
+        &mut self,
+        timer_flash: &mut Timer,
+        mut next_input: impl FnMut() -> Option<Key>,
+    ) {
+        crate::dispatch::run_pending(self);
+        while let Some(input) = next_input() {
+            if input != Key::None {
+                crate::dispatch::run_responder(self, input);
+            }
+        }
+        crate::dispatch::run_ticker(self);
+        crate::dispatch::run_drawer(self);
+        // timer_flash keeps rate == 0 (25 / (TICKRATE * 8) = 25/480), so
+        // timer_update returns only 0 or 1 and `!= 0` is the exact bool flip.
+        self.flash ^= timer_update(timer_flash) != 0;
     }
 }
 

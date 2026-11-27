@@ -253,9 +253,14 @@ to attach to.
    game-state thread-local lives on `Game` now; `thread_local!`
    remains only in the platform shell (game_main.rs) and the only
    `Mutex` is `AUDIO_STATE`.
-3. **METHODS (new plan).** Move behaviour onto owning types, module by
-   module: `impl Miner`, `impl Robots`, `impl Room`, and `impl Game`
-   for orchestration. Narrow the borrows at each leaf (principles 2-3).
+3. **METHODS - done.** Behaviour moved onto owning types, module by
+   module (plans/METHODS.md, phases M1-M6, `bdff85a` last): `impl Game`
+   for the orchestrators (game.rs, miner.rs, and the screen handlers),
+   `impl RobotsState`/`RopeState`/`LevelsFx`/fx-struct methods for the
+   module state, dispatch `run_*` kept free (Rule C), pure leaves kept
+   free (Rule D). `fn f(game: &mut Game)` no longer exists outside
+   dispatch.rs; `game_frame` is `Game::frame`. Borrows narrowed at each
+   leaf (principles 2-3).
 4. **PLATFORM-SEAM (new plan).** The `Platform` trait with
    `SdlPlatform`/`ReplayPlatform`. This removes `REPLAY_MODE`,
    `REPLAY_HELD`, `EVENT_PUMP` and `GAME_RUNNING` from game code.
@@ -311,5 +316,7 @@ per AGENTS.md.
 Steps done: OWNED-GAME-STATE complete (Phases 1-8, `eb6f789` last) —
 `GAME_STATE` is gone, the owned `Game` holds everything including the
 video buffer, and the post-Phase-1 checkpoint is resolved (this
-roadmap's step 1), decision recorded 2026-11-26. Next on this roadmap:
-step 3 (METHODS: move behaviour onto the owning types).
+roadmap's step 1), decision recorded 2026-11-26. Step 3 (METHODS)
+complete (`bdff85a` last): free fns taking `&mut Game` are gone except
+dispatch.rs's `run_*`; behaviour lives on `impl Game` and the module
+fx types. Next on this roadmap: step 4 (PLATFORM-SEAM).

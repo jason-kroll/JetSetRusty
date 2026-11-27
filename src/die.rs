@@ -5,47 +5,49 @@ use crate::game::{Game, LIVES};
 
 static DIE_BLANK: [u16; 16] = [0; 16];
 
-pub(crate) fn die_drawer(game: &mut Game) {
-    game.video.pixel_ink_fill(
-        0,
-        128 * WIDTH,
-        u8::try_from(game.die_level >> 1).expect("die level 0..=15"),
-    );
-}
-
-pub(crate) fn die_ticker(game: &mut Game) {
-    // Upstream 7c1aed3: check before decrementing so dieLevel never falls
-    // below zero (the old post-decrement left it at -1 on the final frame).
-    let level = game.die_level;
-    if level > 0 {
-        game.die_level = level - 1;
-        return;
+impl Game {
+    pub(crate) fn die_drawer(&mut self) {
+        self.video.pixel_ink_fill(
+            0,
+            128 * WIDTH,
+            u8::try_from(self.die_level >> 1).expect("die level 0..=15"),
+        );
     }
 
-    if game.lives < 0 {
-        game.dispatch
-            .queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));
-        return;
+    pub(crate) fn die_ticker(&mut self) {
+        // Upstream 7c1aed3: check before decrementing so dieLevel never falls
+        // below zero (the old post-decrement left it at -1 on the final frame).
+        let level = self.die_level;
+        if level > 0 {
+            self.die_level = level - 1;
+            return;
+        }
+
+        if self.lives < 0 {
+            self.dispatch
+                .queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));
+            return;
+        }
+
+        self.video.draw_sprite(
+            i32::try_from(LIVES).expect("LIVES fits i32") + self.lives * 16,
+            &DIE_BLANK,
+            0x0,
+            0x0,
+        );
+        self.miner_fx.restore(&mut self.miner);
+        audio_reduce_music_speed();
+        self.dispatch
+            .queue_pending(Pending::Enter(Screen::Game(GamePhase::Init)));
     }
 
-    game.video.draw_sprite(
-        i32::try_from(LIVES).expect("LIVES fits i32") + game.lives * 16,
-        &DIE_BLANK,
-        0x0,
-        0x0,
-    );
-    game.miner_fx.restore(&mut game.miner);
-    audio_reduce_music_speed();
-    game.dispatch
-        .queue_pending(Pending::Enter(Screen::Game(GamePhase::Init)));
-}
-
-pub(crate) fn die_init(game: &mut Game) {
-    game.lives -= 1;
-    game.die_level = 15;
-    game.video.set_border(0x0);
-    game.video.pixel_paper_fill(0, 128 * WIDTH, 0x0);
-    let pan = game.miner.x;
-    audio_sfx(Sfx::Die, pan);
-    game.dispatch.set_screen(Screen::Die(DiePhase::Anim));
+    pub(crate) fn die_init(&mut self) {
+        self.lives -= 1;
+        self.die_level = 15;
+        self.video.set_border(0x0);
+        self.video.pixel_paper_fill(0, 128 * WIDTH, 0x0);
+        let pan = self.miner.x;
+        audio_sfx(Sfx::Die, pan);
+        self.dispatch.set_screen(Screen::Die(DiePhase::Anim));
+    }
 }

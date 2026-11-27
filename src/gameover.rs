@@ -37,26 +37,28 @@ impl GameOverFx {
     }
 }
 
-pub(crate) fn gameover_drawer(game: &mut Game) {
-    let ticks = game.gameover_fx.boot_ticks;
-    if ticks <= 96 {
-        game.video
-            .draw_sprite((ticks & 126) * WIDTH + 15 * 8, &BOOT_SPRITE, 0x0, 0x7);
-        game.video.pixel_paper_fill(
-            0,
-            128 * WIDTH,
-            u8::try_from((ticks & 12) >> 2).expect("masked to 2 bits"),
-        );
-    }
+impl Game {
+    pub(crate) fn gameover_drawer(&mut self) {
+        let ticks = self.gameover_fx.boot_ticks;
+        if ticks <= 96 {
+            self.video
+                .draw_sprite((ticks & 126) * WIDTH + 15 * 8, &BOOT_SPRITE, 0x0, 0x7);
+            self.video.pixel_paper_fill(
+                0,
+                128 * WIDTH,
+                u8::try_from((ticks & 12) >> 2).expect("masked to 2 bits"),
+            );
+        }
 
-    if ticks < 96 {
-        return;
-    }
+        if ticks < 96 {
+            return;
+        }
 
-    {
-        let fx = &game.gameover_fx;
-        game.video.write_large(7 * 8, 6 * 8, &fx.text_game[..]);
-        game.video.write_large(18 * 8, 6 * 8, &fx.text_over[..]);
+        {
+            let fx = &self.gameover_fx;
+            self.video.write_large(7 * 8, 6 * 8, &fx.text_game[..]);
+            self.video.write_large(18 * 8, 6 * 8, &fx.text_over[..]);
+        }
     }
 }
 
@@ -78,35 +80,37 @@ fn scroll_text_inks(text: &mut [u8; 18], base: i32) -> i32 {
     next
 }
 
-pub(crate) fn gameover_ticker(game: &mut Game) {
-    let reinit = {
-        let fx = &mut game.gameover_fx;
-        let ticks = fx.boot_ticks;
-        let c = scroll_text_inks(&mut fx.text_game, ticks >> 2);
-        scroll_text_inks(&mut fx.text_over, c);
-        fx.boot_ticks += 1;
-        fx.boot_ticks >= 256
-    };
+impl Game {
+    pub(crate) fn gameover_ticker(&mut self) {
+        let reinit = {
+            let fx = &mut self.gameover_fx;
+            let ticks = fx.boot_ticks;
+            let c = scroll_text_inks(&mut fx.text_game, ticks >> 2);
+            scroll_text_inks(&mut fx.text_over, c);
+            fx.boot_ticks += 1;
+            fx.boot_ticks >= 256
+        };
 
-    if reinit {
-        game.dispatch
-            .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
+        if reinit {
+            self.dispatch
+                .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
+        }
     }
-}
 
-pub(crate) fn gameover_init(game: &mut Game) {
-    game.video.set_border(0x0);
-    game.video.pixel_fill(0, 128 * WIDTH);
-    // Upstream 783d7c1: draw Willy via Miner_DrawSprite with index 2.
-    miner_draw_sprite(&mut game.video, 96 * WIDTH + 15 * 8, 0x0, 0x7, 2);
-    game.video
-        .draw_sprite(112 * WIDTH + 15 * 8, &PLINTH_SPRITE, 0x0, 0x2);
-    game.gameover_fx.boot_ticks = 0;
+    pub(crate) fn gameover_init(&mut self) {
+        self.video.set_border(0x0);
+        self.video.pixel_fill(0, 128 * WIDTH);
+        // Upstream 783d7c1: draw Willy via Miner_DrawSprite with index 2.
+        miner_draw_sprite(&mut self.video, 96 * WIDTH + 15 * 8, 0x0, 0x7, 2);
+        self.video
+            .draw_sprite(112 * WIDTH + 15 * 8, &PLINTH_SPRITE, 0x0, 0x2);
+        self.gameover_fx.boot_ticks = 0;
 
-    audio_play(false);
-    // Gameover is hard-panned stereo and ignores the pan argument.
-    audio_sfx(Sfx::Gameover, 0);
+        audio_play(false);
+        // Gameover is hard-panned stereo and ignores the pan argument.
+        audio_sfx(Sfx::Gameover, 0);
 
-    game.dispatch
-        .set_screen(Screen::GameOver(GameOverPhase::Run));
+        self.dispatch
+            .set_screen(Screen::GameOver(GameOverPhase::Run));
+    }
 }

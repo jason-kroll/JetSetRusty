@@ -338,34 +338,6 @@ fn present_frame(video: &Video, texture: &mut Texture) {
         .expect("lock streaming texture");
 }
 
-// Run one game tick: the pending one-shot (dispatch step 1), then each pending
-// input through the current screen's responder (step 2), then the screen's
-// ticker (step 4) and drawer (step 5). `next_input` yields each input event
-// queued since the last tick (Key::None for events that aren't game input) and
-// None once the queue is empty. Shared by live play and replay so both run the
-// exact same frame logic. The four reads happen at exactly these points, in
-// this order — a screen write from an earlier phase is visible later in the
-// same frame, and a queued pending only on the next frame (see dispatch.rs).
-// `game` is the owned world (plans/OWNED-GAME-STATE.md; Phase 2 moves the rng
-// into it); each step takes it only as far as a moved field is needed.
-pub(crate) fn game_frame(
-    game: &mut Game,
-    timer_flash: &mut Timer,
-    mut next_input: impl FnMut() -> Option<Key>,
-) {
-    crate::dispatch::run_pending(game);
-    while let Some(input) = next_input() {
-        if input != Key::None {
-            crate::dispatch::run_responder(game, input);
-        }
-    }
-    crate::dispatch::run_ticker(game);
-    crate::dispatch::run_drawer(game);
-    // timer_flash keeps rate == 0 (25 / (TICKRATE * 8) = 25/480), so
-    // timer_update returns only 0 or 1 and `!= 0` is the exact bool flip.
-    game.flash ^= timer_update(timer_flash) != 0;
-}
-
 pub(crate) fn set_replay_mode() {
     REPLAY_MODE.store(true, Relaxed);
 }
@@ -391,7 +363,7 @@ pub(crate) fn game_running() -> bool {
 // Poll one SDL event: Some(key) for each event (Key::None when it is not game
 // input), None when the queue is empty. C's System_GetEvent wrote the key to
 // the gameInput global instead; only the responders read it, so it is
-// returned and handed to them by game_frame.
+// returned and handed to them by Game::frame.
 fn system_get_event() -> Option<Key> {
     EVENT_PUMP.with(|p| {
         let mut pump = p.borrow_mut();
@@ -708,7 +680,7 @@ pub(crate) fn run() -> ExitCode {
         let frame = timer_update(&mut timer_frame);
 
         for _ in 0..frame {
-            game_frame(&mut game, &mut timer_flash, system_get_event);
+            game.frame(&mut timer_flash, system_get_event);
         }
 
         present_frame(&game.video, &mut texture);

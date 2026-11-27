@@ -1,8 +1,8 @@
 # PLAN: move behaviour onto the owning types (METHODS)
 
-> **OPEN — roadmap step 3 of TARGET-ARCHITECTURE.md.** Written and
-> reviewed at `c6281bf`; commits land one module-group at a time,
-> listed in *Status*.
+> **COMPLETE — roadmap step 3 of TARGET-ARCHITECTURE.md.** Written and
+> reviewed at `c6281bf`; delivered in phases M1-M6 plus this docs
+> phase, listed in *Status*.
 
 Task: convert the free-function-with-`game`-parameter style into methods
 on the types that own the data (principles 2-3 of TARGET-ARCHITECTURE).
@@ -185,4 +185,27 @@ narrow borrows of other owners' fields, and `level_dir`/
 
 ## Status
 
-OPEN at `c6281bf`. No commits yet.
+COMPLETE at `bdff85a` (M6) + this docs commit. Phase commits, each
+gated (fmt/clippy/test/build, goldens byte-identical) and reviewer-
+checked:
+
+- M1 `10a3209` (+ comment fix `323bc4b`): robots.rs/rope.rs -> `impl
+  RobotsState` / `impl RopeState` (Rule A). reviewer-m1
+  ACCEPT-WITH-CHANGES, applied.
+- M2 `22ab2db`: miner.rs -> `impl Game` miner orchestrators + `impl
+  MinerFx` methods (Rule B). reviewer-m2 ACCEPT-WITH-CHANGES, applied
+  via amend.
+- M3 `a703b1a` (+ citation fix `247d85c`): levels.rs -> `impl LevelsFx`
+  incl. tile lookups (Rule A). reviewer-m3 ACCEPT-WITH-CHANGES, applied.
+- M4 `6b4f05b`: game.rs core, 16 fns -> `impl Game` (Rule B).
+  reviewer-m4 ACCEPT.
+- M5 `efdbf6b`: loader/codes/title/die/gameover/cheat -> `impl Game`
+  (Rule B; `code_progress` stays a free leaf, Rule D). reviewer-m5
+  ACCEPT.
+- M6 `bdff85a`: `game_frame` -> `Game::frame` keeping today's signature;
+  dispatch `run_*` stay free (Rule C). reviewer-m6 ACCEPT.
+- M7 (this commit): docs only.
+
+End state: `grep -rn "fn [a-z_0-9]*(game: &" src/` matches only
+dispatch.rs's four `run_*`; every other former `fn f(game: &mut Game)`
+is a method on `Game` or on its module's fx type.

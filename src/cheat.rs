@@ -52,45 +52,47 @@ pub(crate) enum CheatHandler {
     CodeEntry,
 }
 
-pub(crate) fn cheat_handler(game: &Game) -> CheatHandler {
-    if game.cheat_enabled {
-        CheatHandler::LevelSelect
-    } else {
-        CheatHandler::CodeEntry
-    }
-}
-
-pub(crate) fn cheat_level_select(game: &mut Game) {
-    let mut level: i32 = 0;
-
-    for (i, &key) in LEVEL_KEYS.iter().enumerate() {
-        if system_is_key(key) {
-            level = i32::try_from(i + 1).expect("LEVEL_KEYS index fits i32");
-            break;
+impl Game {
+    pub(crate) fn cheat_handler(&self) -> CheatHandler {
+        if self.cheat_enabled {
+            CheatHandler::LevelSelect
+        } else {
+            CheatHandler::CodeEntry
         }
     }
 
-    if !system_is_key(Key::Enter) {
-        game.game_pause(false);
-        return;
+    pub(crate) fn cheat_level_select(&mut self) {
+        let mut level: i32 = 0;
+
+        for (i, &key) in LEVEL_KEYS.iter().enumerate() {
+            if system_is_key(key) {
+                level = i32::try_from(i + 1).expect("LEVEL_KEYS index fits i32");
+                break;
+            }
+        }
+
+        if !system_is_key(Key::Enter) {
+            self.game_pause(false);
+            return;
+        }
+
+        if level == 0 {
+            return;
+        }
+
+        if system_is_key(Key::LShift) || system_is_key(Key::RShift) {
+            level += 30;
+        }
+
+        level -= 1;
+        if level == self.level {
+            return;
+        }
+
+        self.level = level;
+
+        self.dispatch.queue_pending(Pending::ReinitRoom);
     }
-
-    if level == 0 {
-        return;
-    }
-
-    if system_is_key(Key::LShift) || system_is_key(Key::RShift) {
-        level += 30;
-    }
-
-    level -= 1;
-    if level == game.level {
-        return;
-    }
-
-    game.level = level;
-
-    game.dispatch.queue_pending(Pending::ReinitRoom);
 }
 
 /// Progress through CHEAT_CODE after one input: one past the matched letter
@@ -106,30 +108,32 @@ fn code_progress(pos: usize, key: Key) -> usize {
     }
 }
 
-pub(crate) fn cheat_code_entry(game: &mut Game, key: Key) {
-    let y = game.miner.y;
-    // C gates on the room and Willy's height first, then the code word
-    let on_entry_floor = game.level == FIRSTLANDING && y == FIRSTLANDING_FLOOR_Y;
-    let pos = if on_entry_floor {
-        code_progress(game.cheat_pos, key)
-    } else {
-        0
-    };
-    game.cheat_pos = pos;
+impl Game {
+    pub(crate) fn cheat_code_entry(&mut self, key: Key) {
+        let y = self.miner.y;
+        // C gates on the room and Willy's height first, then the code word
+        let on_entry_floor = self.level == FIRSTLANDING && y == FIRSTLANDING_FLOOR_Y;
+        let pos = if on_entry_floor {
+            code_progress(self.cheat_pos, key)
+        } else {
+            0
+        };
+        self.cheat_pos = pos;
 
-    if pos == 0 {
-        // Matches C: Game_Pause(0) on every non-advancing input — the
-        // responder consumes any keystroke, and a stray key closes the
-        // pause screen.
-        game.game_pause(false);
-        return;
+        if pos == 0 {
+            // Matches C: Game_Pause(0) on every non-advancing input — the
+            // responder consumes any keystroke, and a stray key closes the
+            // pause screen.
+            self.game_pause(false);
+            return;
+        }
+
+        if pos < CHEAT_CODE.len() {
+            return;
+        }
+
+        self.game_cheat_enabled();
     }
-
-    if pos < CHEAT_CODE.len() {
-        return;
-    }
-
-    game.game_cheat_enabled();
 }
 
 #[cfg(test)]

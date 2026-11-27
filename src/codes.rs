@@ -9,32 +9,25 @@ use crate::rng::GlibcRand;
 
 use crate::video::Video;
 
-pub(crate) fn do_codes_responder(game: &mut Game, key: Key) {
-    let Game {
-        codes,
-        dispatch,
-        rng,
-        video,
-        ..
-    } = game;
-    codes.do_codes_responder(key, dispatch, rng, video);
-}
+impl Game {
+    pub(crate) fn do_codes_responder(&mut self, key: Key) {
+        self.codes
+            .do_codes_responder(key, &mut self.dispatch, &mut self.rng, &mut self.video);
+    }
 
-pub(crate) fn do_codes_ticker(game: &mut Game) {
-    game.codes.do_codes_ticker(game.flash);
-}
+    pub(crate) fn do_codes_ticker(&mut self) {
+        self.codes.do_codes_ticker(self.flash);
+    }
 
-pub(crate) fn do_codes_drawer(game: &mut Game) {
-    game.codes.do_codes_drawer(&mut game.video);
-}
+    pub(crate) fn do_codes_drawer(&mut self) {
+        self.codes.do_codes_drawer(&mut self.video);
+    }
 
-/// The codes screen's enter work, run when Pending::Enter(Screen::Codes) is
-/// consumed; the screen itself is installed by the dispatcher.
-pub(crate) fn codes_enter(game: &mut Game) {
-    let Game {
-        codes, rng, video, ..
-    } = game;
-    codes.codes_enter(rng, video);
+    /// The codes screen's enter work, run when Pending::Enter(Screen::Codes) is
+    /// consumed; the screen itself is installed by the dispatcher.
+    pub(crate) fn codes_enter(&mut self) {
+        self.codes.codes_enter(&mut self.rng, &mut self.video);
+    }
 }
 
 pub(crate) struct CodesState {

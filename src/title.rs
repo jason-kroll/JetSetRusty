@@ -49,177 +49,179 @@ static COLOUR_CYCLE_ADJ: [u8; 6] = [1, 2, 3, 4, 5, 1];
 const PAPER_ARG_SLOT: usize = 1;
 const INK_ARG_SLOT: usize = 3;
 
-pub(crate) fn game_start(game: &mut Game) {
-    game.video.pixel_fill(128 * WIDTH, 64 * WIDTH);
+impl Game {
+    pub(crate) fn game_start(&mut self) {
+        self.video.pixel_fill(128 * WIDTH, 64 * WIDTH);
 
-    game.game_game_reset();
-    game.game_draw_status();
+        self.game_game_reset();
+        self.game_draw_status();
 
-    game.level = THEBATHROOM;
-    let debug_items = crate::game_main::DEBUG_ITEM_COUNT.load(Ordering::Relaxed);
-    if debug_items >= 0 {
-        game.item_count = debug_items;
-    } else {
-        game.item_count = level_item_count();
-    }
-    game.levels.restore_items();
-
-    game.miner_init();
-
-    if game.cheat_enabled {
-        RobotsState::draw_cheat(&mut game.video);
-    }
-
-    game.mode = GameMode::Normal;
-    // gamePaused = 0 (both halves of the old combined int, for the same
-    // exact reset-state parity as game_game_reset)
-    game.paused = false;
-    game.pause_anim = 0;
-
-    game.dispatch.set_screen(Screen::Game(GamePhase::Init));
-}
-
-pub(crate) fn do_title_ticker(game: &mut Game) {
-    if audio_music_playing() {
-        let fx = &mut game.title_fx;
-        if game.flash {
-            fx.text_jsw[PAPER_ARG_SLOT] = b'\x0b';
-            fx.text_jsw[INK_ARG_SLOT] = b'\x02';
+        self.level = THEBATHROOM;
+        let debug_items = crate::game_main::DEBUG_ITEM_COUNT.load(Ordering::Relaxed);
+        if debug_items >= 0 {
+            self.item_count = debug_items;
         } else {
-            fx.text_jsw[PAPER_ARG_SLOT] = b'\x02';
-            fx.text_jsw[INK_ARG_SLOT] = b'\x0b';
+            self.item_count = level_item_count();
         }
-        return;
+        self.levels.restore_items();
+
+        self.miner_init();
+
+        if self.cheat_enabled {
+            RobotsState::draw_cheat(&mut self.video);
+        }
+
+        self.mode = GameMode::Normal;
+        // gamePaused = 0 (both halves of the old combined int, for the same
+        // exact reset-state parity as game_game_reset)
+        self.paused = false;
+        self.pause_anim = 0;
+
+        self.dispatch.set_screen(Screen::Game(GamePhase::Init));
     }
 
-    let reinit = {
-        let fx = &mut game.title_fx;
-        fx.colour_cycle = COLOUR_CYCLE_ADJ[usize::from(fx.colour_cycle)];
-        if fx.text_pos < i32::try_from(TEXT_END).expect("TEXT_END fits i32") {
-            if fx.text_frame < 6 {
-                fx.text_frame += 2;
+    pub(crate) fn do_title_ticker(&mut self) {
+        if audio_music_playing() {
+            let fx = &mut self.title_fx;
+            if self.flash {
+                fx.text_jsw[PAPER_ARG_SLOT] = b'\x0b';
+                fx.text_jsw[INK_ARG_SLOT] = b'\x02';
             } else {
-                fx.text_pos += 1;
-                fx.text_frame = 0;
+                fx.text_jsw[PAPER_ARG_SLOT] = b'\x02';
+                fx.text_jsw[INK_ARG_SLOT] = b'\x0b';
             }
-            false
-        } else {
-            true
+            return;
         }
-    };
-    if reinit {
-        game.dispatch
-            .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
-    }
-}
 
-pub(crate) fn do_title_drawer(game: &mut Game) {
-    if audio_music_playing() {
-        let text_jsw = &game.title_fx.text_jsw;
-        for &tile in TITLE_JSW.iter() {
-            game.video.write(tile_2_pixel(tile), &text_jsw[..]);
+        let reinit = {
+            let fx = &mut self.title_fx;
+            fx.colour_cycle = COLOUR_CYCLE_ADJ[usize::from(fx.colour_cycle)];
+            if fx.text_pos < i32::try_from(TEXT_END).expect("TEXT_END fits i32") {
+                if fx.text_frame < 6 {
+                    fx.text_frame += 2;
+                } else {
+                    fx.text_pos += 1;
+                    fx.text_frame = 0;
+                }
+                false
+            } else {
+                true
+            }
+        };
+        if reinit {
+            self.dispatch
+                .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
         }
-        return;
     }
 
-    let (colour_cycle, text_frame, text_pos) = {
-        let fx = &game.title_fx;
-        (fx.colour_cycle, fx.text_frame, fx.text_pos)
-    };
-    if colour_cycle == 1 {
-        let cycled = game.video.cycle_colours();
-        game.video.set_border(cycled);
+    pub(crate) fn do_title_drawer(&mut self) {
+        if audio_music_playing() {
+            let text_jsw = &self.title_fx.text_jsw;
+            for &tile in TITLE_JSW.iter() {
+                self.video.write(tile_2_pixel(tile), &text_jsw[..]);
+            }
+            return;
+        }
+
+        let (colour_cycle, text_frame, text_pos) = {
+            let fx = &self.title_fx;
+            (fx.colour_cycle, fx.text_frame, fx.text_pos)
+        };
+        if colour_cycle == 1 {
+            let cycled = self.video.cycle_colours();
+            self.video.set_border(cycled);
+        }
+
+        self.video
+            .write_large(0, 0, c"\x01\x01\x02\x07".to_bytes_with_nul());
+        self.video.write_large(
+            -(text_frame & 6),
+            19 * 8,
+            &TEXT_TICKER[usize::try_from(text_pos).expect("text pos >= 0")..],
+        );
     }
 
-    game.video
-        .write_large(0, 0, c"\x01\x01\x02\x07".to_bytes_with_nul());
-    game.video.write_large(
-        -(text_frame & 6),
-        19 * 8,
-        &TEXT_TICKER[usize::try_from(text_pos).expect("text pos >= 0")..],
-    );
-}
-
-pub(crate) fn do_title_responder(game: &mut Game, key: Key) {
-    // Upstream 69070b9: joystick fire starts the game like Enter.
-    if key == Key::Enter || system_is_joy_fire() {
-        game.dispatch.queue_pending(Pending::StartGame);
-    } else if key == Key::Escape {
-        do_quit();
+    pub(crate) fn do_title_responder(&mut self, key: Key) {
+        // Upstream 69070b9: joystick fire starts the game like Enter.
+        if key == Key::Enter || system_is_joy_fire() {
+            self.dispatch.queue_pending(Pending::StartGame);
+        } else if key == Key::Escape {
+            do_quit();
+        }
     }
-}
 
-// b"" byte-string literals carry the interior nul bytes these control strings need
-pub(crate) fn do_title_init(game: &mut Game) {
-    game.video.set_border(0x0);
-    game.video.pixel_fill(0, WIDTH * HEIGHT);
+    // b"" byte-string literals carry the interior nul bytes these control strings need
+    pub(crate) fn do_title_init(&mut self) {
+        self.video.set_border(0x0);
+        self.video.pixel_fill(0, WIDTH * HEIGHT);
 
-    game.video
-        .write(16 * WIDTH + 144, b"\x01\x00\x02\x05\x10\x11\x12\x13\0");
-    game.video.write(
-        24 * WIDTH + 128,
-        c"\x10\x14\x01\x05\x14\x14\x02\x09\x10\x14".to_bytes_with_nul(),
-    );
-    game.video.write(
-        32 * WIDTH + 112,
-        b"\x01\x00\x02\x05\x10\x11\x01\x05\x14\x14\x02\x09\x10\x11\x01\x09\x14\x14\0",
-    );
-    game.video.write(
-        40 * WIDTH + 96,
-        b"\x01\x00\x02\x05\x10\x14\x01\x05\x14\x14\x02\x09\x10\x14\x01\x09\x14\x14\x14\x14\0",
-    );
-    game.video.write(
+        self.video
+            .write(16 * WIDTH + 144, b"\x01\x00\x02\x05\x10\x11\x12\x13\0");
+        self.video.write(
+            24 * WIDTH + 128,
+            c"\x10\x14\x01\x05\x14\x14\x02\x09\x10\x14".to_bytes_with_nul(),
+        );
+        self.video.write(
+            32 * WIDTH + 112,
+            b"\x01\x00\x02\x05\x10\x11\x01\x05\x14\x14\x02\x09\x10\x11\x01\x09\x14\x14\0",
+        );
+        self.video.write(
+            40 * WIDTH + 96,
+            b"\x01\x00\x02\x05\x10\x14\x01\x05\x14\x14\x02\x09\x10\x14\x01\x09\x14\x14\x14\x14\0",
+        );
+        self.video.write(
             48 * WIDTH + 80,
             b"\x01\x00\x02\x05\x10\x11\x01\x05\x14\x14\x02\x09\x10\x11\x01\x09\x14\x14\x02\x01\x10\x14\x14\x14\0",
         );
-    game.video.write(
+        self.video.write(
             56 * WIDTH + 64,
             b"\x01\x00\x02\x05\x14\x14\x01\x05\x14\x14\x02\x09\x10\x14\x01\x09\x14\x14\x02\x00\x10\x14\x01\x01\x14\x14\x01\x09\x14\x14\0",
         );
-    game.video.write(
+        self.video.write(
             64 * WIDTH + 64,
             b"\x01\x05\x02\x01\x12\x13\x14\x14\x01\x09\x02\x05\x12\x13\x02\x00\x10\x11\x01\x00\x14\x14\x01\x01\x14\x14\x01\x09\x14\x14\0",
         );
-    game.video.write(
+        self.video.write(
             72 * WIDTH + 64,
             b"\x01\x01\x14\x14\x01\x05\x02\x01\x12\x13\x14\x14\x01\x00\x02\x05\x12\x13\x14\x14\x01\x01\x14\x14\x01\x09\x14\x14\0",
         );
-    game.video.write(
+        self.video.write(
             80 * WIDTH + 64,
             b"\x01\x01\x02\x00\x12\x13\x14\x14\x01\x05\x02\x01\x14\x13\x14\x14\x01\x00\x02\x05\x12\x13\x01\x01\x14\x14\x01\x09\x14\x14\0",
         );
-    game.video.write(
+        self.video.write(
             88 * WIDTH + 80,
             b"\x01\x01\x02\x00\x14\x13\x14\x14\x01\x05\x02\x01\x14\x13\x14\x14\x01\x01\x14\x14\x01\x09\x14\x14\0",
         );
-    game.video.write(
+        self.video.write(
             96 * WIDTH + 96,
             b"\x01\x01\x02\x00\x14\x13\x14\x14\x01\x05\x02\x01\x12\x13\x01\x01\x14\x14\x01\x09\x14\x14\0",
         );
-    game.video.write(
-        104 * WIDTH + 112,
-        b"\x01\x01\x02\x00\x14\x13\x14\x14\x14\x14\x01\x09\x14\x14\0",
-    );
-    game.video.write(
-        112 * WIDTH + 128,
-        c"\x01\x01\x14\x13\x14\x14\x01\x09\x14\x14".to_bytes_with_nul(),
-    );
-    game.video.write(
-        120 * WIDTH + 144,
-        c"\x01\x01\x12\x13\x01\x09\x10\x11".to_bytes_with_nul(),
-    );
+        self.video.write(
+            104 * WIDTH + 112,
+            b"\x01\x01\x02\x00\x14\x13\x14\x14\x14\x14\x01\x09\x14\x14\0",
+        );
+        self.video.write(
+            112 * WIDTH + 128,
+            c"\x01\x01\x14\x13\x14\x14\x01\x09\x14\x14".to_bytes_with_nul(),
+        );
+        self.video.write(
+            120 * WIDTH + 144,
+            c"\x01\x01\x12\x13\x01\x09\x10\x11".to_bytes_with_nul(),
+        );
 
-    game.video.write_large(0, 0, b"\x01\x00\x02\x04\0");
-    game.video.write_large(0, 19 * 8, TEXT_TICKER);
+        self.video.write_large(0, 0, b"\x01\x00\x02\x04\0");
+        self.video.write_large(0, 19 * 8, TEXT_TICKER);
 
-    {
-        let fx = &mut game.title_fx;
-        fx.text_pos = 0;
-        fx.text_frame = -1;
-        fx.colour_cycle = 1;
+        {
+            let fx = &mut self.title_fx;
+            fx.text_pos = 0;
+            fx.text_frame = -1;
+            fx.colour_cycle = 1;
+        }
+
+        audio_music(MusicScore::Title, true);
+
+        self.dispatch.set_screen(Screen::Title(TitlePhase::Scroll));
     }
-
-    audio_music(MusicScore::Title, true);
-
-    game.dispatch.set_screen(Screen::Title(TitlePhase::Scroll));
 }

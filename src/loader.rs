@@ -25,79 +25,81 @@ impl LoaderFx {
 const PAPER_ARG_SLOT: usize = 1;
 const INK_ARG_SLOT: usize = 3;
 
-pub(crate) fn do_loader_responder(game: &mut Game) {
-    game.dispatch
-        .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)))
-}
+impl Game {
+    pub(crate) fn do_loader_responder(&mut self) {
+        self.dispatch
+            .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)))
+    }
 
-pub(crate) fn do_loader_ticker(game: &mut Game) {
-    // Matches C's post-increment: transition when value was 256
-    let ticks = {
-        let fx = &mut game.loader_fx;
-        if game.flash {
-            fx.text[PAPER_ARG_SLOT] = 7;
-            fx.text[INK_ARG_SLOT] = 2;
-        } else {
-            fx.text[PAPER_ARG_SLOT] = 2;
-            fx.text[INK_ARG_SLOT] = 7;
+    pub(crate) fn do_loader_ticker(&mut self) {
+        // Matches C's post-increment: transition when value was 256
+        let ticks = {
+            let fx = &mut self.loader_fx;
+            if self.flash {
+                fx.text[PAPER_ARG_SLOT] = 7;
+                fx.text[INK_ARG_SLOT] = 2;
+            } else {
+                fx.text[PAPER_ARG_SLOT] = 2;
+                fx.text[INK_ARG_SLOT] = 7;
+            }
+            let ticks = fx.ticks;
+            fx.ticks += 1;
+            ticks
+        };
+        if ticks == 256 {
+            self.dispatch.queue_pending(Pending::Enter(Screen::Codes));
         }
-        let ticks = fx.ticks;
-        fx.ticks += 1;
-        ticks
-    };
-    if ticks == 256 {
-        game.dispatch.queue_pending(Pending::Enter(Screen::Codes));
-    }
-}
-
-pub(crate) fn do_loader_drawer3(game: &mut Game) {
-    game.video
-        .write_large(6 * 8, 11 * 8, &game.loader_fx.text[..]);
-}
-
-pub(crate) fn do_loader_drawer2(game: &mut Game) {
-    if audio_music_playing() {
-        return;
     }
 
-    // First row of loading bar: set paper color then draw 22 block chars
-    game.video.write(
+    pub(crate) fn do_loader_drawer3(&mut self) {
+        self.video
+            .write_large(6 * 8, 11 * 8, &self.loader_fx.text[..]);
+    }
+
+    pub(crate) fn do_loader_drawer2(&mut self) {
+        if audio_music_playing() {
+            return;
+        }
+
+        // First row of loading bar: set paper color then draw 22 block chars
+        self.video.write(
             80 * WIDTH + 5 * 8,
             c"\x01\x06\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14".to_bytes_with_nul(),
         );
-    // Three more identical rows
-    for row in [88i32, 96, 104] {
-        game.video.write(
+        // Three more identical rows
+        for row in [88i32, 96, 104] {
+            self.video.write(
                 row * WIDTH + 5 * 8,
                 c"\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14\x14".to_bytes_with_nul(),
             );
+        }
+
+        self.do_loader_drawer3();
+
+        self.dispatch.set_screen(Screen::Loader(LoaderPhase::Ready));
     }
 
-    do_loader_drawer3(game);
+    pub(crate) fn do_loader_drawer1(&mut self) {
+        self.video.set_border(0x1);
+        self.video.pixel_paper_fill(0, WIDTH * HEIGHT, 0x1);
 
-    game.dispatch.set_screen(Screen::Loader(LoaderPhase::Ready));
-}
+        // "fawtytoo" (paper=1, ink=7)
+        self.video.write(
+            23 * 8 * WIDTH,
+            c"\x01\x01\x02\x07fawtytoo".to_bytes_with_nul(),
+        );
 
-pub(crate) fn do_loader_drawer1(game: &mut Game) {
-    game.video.set_border(0x1);
-    game.video.pixel_paper_fill(0, WIDTH * HEIGHT, 0x1);
+        // BUILD string right-aligned on the same row
+        // \x02\x00 = set ink to 0 (black); the embedded null is the ink arg, not a terminator
+        let version = crate::game_main::build_version();
+        let build = format!("{version}\0").into_bytes();
+        let build_with_ink = format!("\x02\x00{version}\0").into_bytes();
+        self.video.write(
+            23 * 8 * WIDTH + WIDTH - video_text_width(&build[..]),
+            &build_with_ink[..],
+        );
 
-    // "fawtytoo" (paper=1, ink=7)
-    game.video.write(
-        23 * 8 * WIDTH,
-        c"\x01\x01\x02\x07fawtytoo".to_bytes_with_nul(),
-    );
-
-    // BUILD string right-aligned on the same row
-    // \x02\x00 = set ink to 0 (black); the embedded null is the ink arg, not a terminator
-    let version = crate::game_main::build_version();
-    let build = format!("{version}\0").into_bytes();
-    let build_with_ink = format!("\x02\x00{version}\0").into_bytes();
-    game.video.write(
-        23 * 8 * WIDTH + WIDTH - video_text_width(&build[..]),
-        &build_with_ink[..],
-    );
-
-    audio_music(MusicScore::Loader, true);
-    game.dispatch.set_screen(Screen::Loader(LoaderPhase::Bar));
+        audio_music(MusicScore::Loader, true);
+        self.dispatch.set_screen(Screen::Loader(LoaderPhase::Bar));
+    }
 }

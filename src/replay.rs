@@ -38,7 +38,7 @@ use crate::common::{HEIGHT, WIDTH};
 use crate::dispatch::{GamePhase, Screen};
 use crate::game::{Game, GameMode};
 use crate::game_main::{
-    SAMPLERATE, TICKRATE, game_frame, game_running, map_keycode, set_replay_held, set_replay_mode,
+    SAMPLERATE, TICKRATE, game_running, map_keycode, set_replay_held, set_replay_mode,
 };
 use crate::misc::{Timer, VIDEO_COLOUR, timer_set};
 use crate::video::Video;
@@ -213,7 +213,7 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
     audio_init();
     let mut timer_flash = Timer::default();
     // rate == 0 here (25/480): timer_update yields only 0/1, the exact bool
-    // that game_frame's flash xor expects (same invariant as
+    // that Game::frame's flash xor expects (same invariant as
     // game_main.rs).
     timer_set(&mut timer_flash, 25, TICKRATE * 8);
 
@@ -264,7 +264,7 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
             .iter()
             .filter(|p| p.frame == frame)
             .map(|p| map_keycode(p.sym));
-        game_frame(&mut game, &mut timer_flash, || events.next());
+        game.frame(&mut timer_flash, || events.next());
 
         // Exactly SAMPLERATE samples per TICKRATE frames (367 or 368 each).
         let f = u64::from(frame);
