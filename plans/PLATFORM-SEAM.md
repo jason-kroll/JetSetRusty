@@ -1,7 +1,8 @@
 # PLAN: platform seam (PLATFORM-SEAM)
 
-> **OPEN — roadmap step 4 of TARGET-ARCHITECTURE.md.** Written at
-> `6988cee`; commits land one phase at a time, listed in *Status*.
+> **COMPLETE — roadmap step 4 of TARGET-ARCHITECTURE.md.** Written at
+> `6988cee`, reviewed at `095786c`; delivered in phases P1-P4, listed
+> in *Status*.
 
 Task: remove the platform thread-locals/statics (`EVENT_PUMP`,
 `REPLAY_HELD`, `REPLAY_MODE`, `JOY_STATE`, `JOYSTICK`, `JOY_SUBSYSTEM`,
@@ -123,4 +124,23 @@ already, and the goldens pin it). Note this in AGENTS.md's deviations.
 
 ## Status
 
-OPEN at `6988cee`. No commits yet.
+COMPLETE at `3a8a3ff` (P3) + this docs commit. Phase commits, each gated
+(fmt/clippy/test/build, goldens byte-identical) and reviewer-checked:
+
+- P1 `54e28dc` (+ TICKRATE dedup `5c13732`): platform.rs types + key
+  tables; Game fields input/quit_requested/version/debug_item_count;
+  Game::frame takes FrameInput; game-code call sites. reviewer-p1
+  ACCEPT-WITH-CHANGES, applied.
+- P2 `e0030ad` (+ Cargo.toml comment fix `bab85e8`): SdlPlatform owns
+  all SDL state and implements Platform; thread_locals and GAME_RUNNING
+  deleted; unsafe_textures feature. reviewer-ps-p2 ACCEPT-WITH-CHANGES,
+  applied.
+- P3 `3a8a3ff`: ReplayPlatform implements Platform; replay loop drives
+  through the trait.
+- P4 (this commit): docs only.
+
+End state: no `thread_local!` anywhere in src/; the only `Mutex` is
+AUDIO_STATE and the only atomics are audio's back-channel flags; game
+code learns about the outside world only through FrameInput; the only
+references to game_main are main.rs's entry call and the two Platform
+impls.

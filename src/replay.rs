@@ -39,7 +39,7 @@ use crate::common::{HEIGHT, Key, TICKRATE, WIDTH};
 use crate::dispatch::{GamePhase, Screen};
 use crate::game::{Game, GameMode};
 use crate::misc::{Timer, VIDEO_COLOUR, timer_set};
-use crate::platform::{FrameInput, Joy, key_for_sym, map_keycode};
+use crate::platform::{FrameInput, Joy, Platform, key_for_sym, map_keycode};
 use crate::video::Video;
 // SDL3's SDLK_* constants (SDL_Keycode, a u32 newtype); letters and digits
 // are still their ASCII codes, so script key names map exactly as before.
@@ -156,6 +156,48 @@ fn parse_script(text: &str) -> Result<Script, String> {
     })
 }
 
+// The headless platform: input comes from the script, one frame's worth at a
+// time. present is a no-op (nothing is shown); running stays true - the loop
+// exits on the game's own quit_requested flag.
+struct ReplayPlatform<'a> {
+    script: &'a Script,
+    frame: u32,
+}
+
+impl Platform for ReplayPlatform<'_> {
+    fn poll_frame(&mut self) -> FrameInput {
+        let frame = self.frame;
+        // The presses starting this frame are the one-shot events (mapped
+        // exactly as in live play); the presses held across this frame are
+        // the held keys, named via the inverse of the SDL poll table.
+        let events: Vec<Key> = self
+            .script
+            .presses
+            .iter()
+            .filter(|p| p.frame == frame)
+            .map(|p| map_keycode(p.sym))
+            .collect();
+        let mut held = [false; 36];
+        for p in self
+            .script
+            .presses
+            .iter()
+            .filter(|p| frame >= p.frame && frame < p.frame + p.duration)
+        {
+            if let Some(key) = key_for_sym(p.sym) {
+                held[key as usize] = true;
+            }
+        }
+        FrameInput::new(events, held, Joy::new())
+    }
+
+    fn running(&self) -> bool {
+        true
+    }
+
+    fn present(&mut self, _video: &Video) {}
+}
+
 // FNV-1a 64.
 fn fnv1a(hash: &mut u64, bytes: &[u8]) {
     for &b in bytes {
@@ -209,6 +251,10 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
     // The same setup live play does, minus SDL. The version string is
     // pinned so the frame hashes do not change with the build date.
     let mut game = Game::new(script.seed, "1.0.0 replay", -1);
+    let mut platform = ReplayPlatform {
+        script: &script,
+        frame: 0,
+    };
     audio_init();
     let mut timer_flash = Timer::default();
     // rate == 0 here (25/480): timer_update yields only 0/1, the exact bool
@@ -222,7 +268,8 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
     let tick = TICKRATE as u64;
 
     for frame in 0..script.frames {
-        if game.quit_requested {
+        platform.frame = frame;
+        if !platform.running() || game.quit_requested {
             break;
         }
         for (f, op) in &script.sets {
@@ -251,30 +298,9 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
                 }
             }
         }
-        // One frame's input snapshot: the presses starting this frame are
-        // the one-shot events (mapped exactly as in live play); the presses
-        // held across this frame are the held keys, named via the inverse
-        // of the SDL poll table.
-        let events: Vec<Key> = script
-            .presses
-            .iter()
-            .filter(|p| p.frame == frame)
-            .map(|p| map_keycode(p.sym))
-            .collect();
-        let mut held = [false; 36];
-        for p in script
-            .presses
-            .iter()
-            .filter(|p| frame >= p.frame && frame < p.frame + p.duration)
-        {
-            if let Some(key) = key_for_sym(p.sym) {
-                held[key as usize] = true;
-            }
-        }
-        game.frame(
-            &mut timer_flash,
-            FrameInput::new(events, held, Joy::default()),
-        );
+        let input = platform.poll_frame();
+        game.frame(&mut timer_flash, input);
+        platform.present(&game.video);
 
         // Exactly SAMPLERATE samples per TICKRATE frames (367 or 368 each).
         let f = u64::from(frame);

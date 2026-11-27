@@ -11,11 +11,7 @@ Read it first when judging whether a proposed change is worth making.
 
 ## Open
 
-| Document | State |
-|---|---|
-| [PLATFORM-SEAM.md](PLATFORM-SEAM.md) | **Open** (roadmap step 4, written at `6988cee`): a `Platform` trait with `SdlPlatform`/`ReplayPlatform`; game code reads a per-frame `FrameInput` instead of the `game_main` statics. Phases P1-P4 plus docs. |
-
-New work (for example deeper per-room golden coverage beyond the
+None. New work (for example deeper per-room golden coverage beyond the
 left-edge sweeps) needs a new plan document, not the reopening of a
 COMPLETE one.
 
@@ -23,6 +19,7 @@ COMPLETE one.
 
 | Document | What it did |
 |---|---|
+| [PLATFORM-SEAM.md](PLATFORM-SEAM.md) | Roadmap step 4: `Platform` trait with `SdlPlatform` (game_main.rs) and `ReplayPlatform` (replay.rs); game code reads a per-frame `FrameInput` (platform.rs) instead of `game_main` statics; no `thread_local!` left. Phases P1-P3, `3a8a3ff` last, docs in the final commit. |
 | [METHODS.md](METHODS.md) | Roadmap step 3: converted the free fns taking `&mut Game` into methods on the owning types (`impl Game` orchestrators, `impl RobotsState`/`RopeState`/`LevelsFx`/... module methods; dispatch `run_*` stay free per Rule C), phases M1-M6, `bdff85a` last, docs in the final commit. |
 | [ATOMIC-MIRRORS-AND-LOCK-CHOREOGRAPHY.md](ATOMIC-MIRRORS-AND-LOCK-CHOREOGRAPHY.md) | Removed the `miner_air`/`miner_jump` atomic mirrors and the drop-guard-before-sync choreography; one miner lock per pass, passed down as `&mut Miner`. |
 | [CONSOLIDATE-THREAD-LOCALS.md](CONSOLIDATE-THREAD-LOCALS.md) | Collapsed 30 per-field thread-locals into one struct per module; moved `flash`, `rng` and friends into `GAME_STATE`. |

@@ -261,17 +261,16 @@ to attach to.
    free (Rule D). `fn f(game: &mut Game)` no longer exists outside
    dispatch.rs; `game_frame` is `Game::frame`. Borrows narrowed at each
    leaf (principles 2-3).
-4. **PLATFORM-SEAM (new plan).** The `Platform` trait with
-   `SdlPlatform`/`ReplayPlatform`. This removes `REPLAY_MODE`,
-   `REPLAY_HELD`, `EVENT_PUMP` and `GAME_RUNNING` from game code.
-   - The open design question is held keys. `system_is_key` is read
-     mid-frame from both the responder path (cheat.rs) and the ticker
-     (miner.rs).
-   - Replay already models held keys as one snapshot per frame, and
-     the goldens pin that. A per-frame `FrameInput` snapshot therefore
-     matches replay exactly. In live play it differs only in
-     within-frame ordering, which needs a decision (likely acceptable)
-     and a note in AGENTS.md's deviations.
+4. **PLATFORM-SEAM - done.** The `Platform` trait with
+   `SdlPlatform`/`ReplayPlatform` (plans/PLATFORM-SEAM.md, phases P1-P3,
+   `3a8a3ff` last). Game code reads a per-frame `FrameInput` snapshot
+   (one-shot events + held keys + joystick) stored on `Game` during
+   `Game::frame`; `REPLAY_MODE`, `REPLAY_HELD`, `EVENT_PUMP`,
+   `GAME_RUNNING` and the other thread-locals are gone - no
+   `thread_local!` remains in src/. The held-keys question resolved as
+   predicted: replay's per-frame snapshot matches exactly (goldens
+   byte-identical); live play snapshots after the full event drain, a
+   within-frame-ordering-only delta noted in AGENTS.md's deviations.
 5. **AUDIO-MESSAGE-PASSING (new plan).** Make the `Mixer` pure, send it
    `AudioCommand`s, and publish the back-channel through atomics.
    - Golden-safe in principle for the rendered samples: replay renders
@@ -319,4 +318,7 @@ video buffer, and the post-Phase-1 checkpoint is resolved (this
 roadmap's step 1), decision recorded 2026-11-26. Step 3 (METHODS)
 complete (`bdff85a` last): free fns taking `&mut Game` are gone except
 dispatch.rs's `run_*`; behaviour lives on `impl Game` and the module
-fx types. Next on this roadmap: step 4 (PLATFORM-SEAM).
+fx types. Step 4 (PLATFORM-SEAM) complete (`3a8a3ff` last): game code
+reads a per-frame `FrameInput` from a `Platform` impl instead of
+platform statics; no `thread_local!` remains. Next on this roadmap:
+step 5 (AUDIO-MESSAGE-PASSING).
