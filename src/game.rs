@@ -264,41 +264,42 @@ const LEVEL_BORDER: [i32; 60] = [
 ];
 
 // Game functions
-//
-// Runs exactly once as the Game(Init) phase's ticker: it sets up the room,
-// then moves the phase to Play (or PausedDrawOnce when paused).
-pub(crate) fn game_init_room(game: &mut Game) {
-    game.levels.init(&mut game.video, game.level);
-    game.robots.init(game.level, game.mode == GameMode::Maria);
-    game.rope.init(game.level);
+impl Game {
+    // Runs exactly once as the Game(Init) phase's ticker: it sets up the room,
+    // then moves the phase to Play (or PausedDrawOnce when paused).
+    pub(crate) fn game_init_room(&mut self) {
+        self.levels.init(&mut self.video, self.level);
+        self.robots.init(self.level, self.mode == GameMode::Maria);
+        self.rope.init(self.level);
 
-    let current_level = game.level;
+        let current_level = self.level;
 
-    // game.video.set_border(levelBorder[gameLevel])
-    let border_value = LEVEL_BORDER[usize::try_from(current_level).expect("level 0..59")];
-    game.video
-        .set_border(u8::try_from(border_value).expect("border palette index"));
+        // self.video.set_border(levelBorder[gameLevel])
+        let border_value = LEVEL_BORDER[usize::try_from(current_level).expect("level 0..59")];
+        self.video
+            .set_border(u8::try_from(border_value).expect("border palette index"));
 
-    game.miner_fx.save(&game.miner, game.level);
+        self.miner_fx.save(&self.miner, self.level);
 
-    game.miner_attr_split = 6;
-    if game.level == SWIMMINGPOOL {
-        game.miner_attr_split = 5; // willy goes blue when underwater
-    }
+        self.miner_attr_split = 6;
+        if self.level == SWIMMINGPOOL {
+            self.miner_attr_split = 5; // willy goes blue when underwater
+        }
 
-    // Timer
-    timer_set(&mut game.timer, 12, TICKRATE);
-    game.frame = true;
-    game.inactivity_timer = 0;
-    game.miner_willy_rope = 0;
+        // Timer
+        timer_set(&mut self.timer, 12, TICKRATE);
+        self.frame = true;
+        self.inactivity_timer = 0;
+        self.miner_willy_rope = 0;
 
-    // Phase: PausedDrawOnce when paused (the drawer runs once, then clears),
-    // Play otherwise.
-    if game.paused {
-        game.dispatch
-            .set_screen(Screen::Game(GamePhase::PausedDrawOnce));
-    } else {
-        game.dispatch.set_screen(Screen::Game(GamePhase::Play));
+        // Phase: PausedDrawOnce when paused (the drawer runs once, then clears),
+        // Play otherwise.
+        if self.paused {
+            self.dispatch
+                .set_screen(Screen::Game(GamePhase::PausedDrawOnce));
+        } else {
+            self.dispatch.set_screen(Screen::Game(GamePhase::Play));
+        }
     }
 }
 
@@ -306,96 +307,98 @@ pub(crate) fn game_init_room(game: &mut Game) {
 /// `gamePaused == 16 * 5` test on the old triple-duty counter.
 const PAUSE_ANIM_WRAP: u8 = 16 * 5;
 
-pub(crate) fn game_pause(game: &mut Game, paused: bool) {
-    if game.paused == paused || game.mode >= GameMode::Running {
-        return;
-    }
+impl Game {
+    pub(crate) fn game_pause(&mut self, paused: bool) {
+        if self.paused == paused || self.mode >= GameMode::Running {
+            return;
+        }
 
-    game.paused = paused;
-    // The anim counter mirrors the old single int: 1 when pausing, cleared
-    // on unpause (only the Pause-phase ticker advances it).
-    game.pause_anim = u8::from(paused);
+        self.paused = paused;
+        // The anim counter mirrors the old single int: 1 when pausing, cleared
+        // on unpause (only the Pause-phase ticker advances it).
+        self.pause_anim = u8::from(paused);
 
-    if game.paused {
-        if game.cheat_enabled {
-            game.dispatch
-                .set_screen(Screen::Game(GamePhase::PauseCheat));
+        if self.paused {
+            if self.cheat_enabled {
+                self.dispatch
+                    .set_screen(Screen::Game(GamePhase::PauseCheat));
+            } else {
+                self.dispatch.set_screen(Screen::Game(GamePhase::Pause));
+            }
+            audio_play(false);
         } else {
-            game.dispatch.set_screen(Screen::Game(GamePhase::Pause));
-        }
-        audio_play(false);
-    } else {
-        game.dispatch.set_screen(Screen::Game(GamePhase::Play));
-        audio_play(game.music);
+            self.dispatch.set_screen(Screen::Game(GamePhase::Play));
+            audio_play(self.music);
 
-        game.inactivity_timer = 0;
-        // Original: `if (cheatEnabled == 0)`. Redraw the status band on unpause
-        // when NOT cheating — do_pause_drawer's video_cycle_colours has been
-        // cycling the ink of every pixel in the buffer, and the level playfield
-        // recovers because it's repainted every frame, but the status/lives band
-        // is only painted here. Without this redraw it keeps the last cycled
-        // colour. (The condition was inverted, so it never fired in normal play.)
-        if !game.cheat_enabled {
-            game_draw_status(game);
-            let level = game.level;
-            let border_value = LEVEL_BORDER[usize::try_from(level).expect("level 0..59")];
-            game.video
-                .set_border(u8::try_from(border_value).expect("border palette index"));
+            self.inactivity_timer = 0;
+            // Original: `if (cheatEnabled == 0)`. Redraw the status band on unpause
+            // when NOT cheating — do_pause_drawer's video_cycle_colours has been
+            // cycling the ink of every pixel in the buffer, and the level playfield
+            // recovers because it's repainted every frame, but the status/lives band
+            // is only painted here. Without this redraw it keeps the last cycled
+            // colour. (The condition was inverted, so it never fired in normal play.)
+            if !self.cheat_enabled {
+                self.game_draw_status();
+                let level = self.level;
+                let border_value = LEVEL_BORDER[usize::try_from(level).expect("level 0..59")];
+                self.video
+                    .set_border(u8::try_from(border_value).expect("border palette index"));
+            }
         }
     }
-}
 
-pub(crate) fn do_game_responder(game: &mut Game, key: Key) {
-    game.inactivity_timer = 0;
+    pub(crate) fn do_game_responder(&mut self, key: Key) {
+        self.inactivity_timer = 0;
 
-    match key {
-        Key::Pause => game_pause(game, !game.paused),
-        Key::Mute => {
-            let new_music = !game.music;
-            game.music = new_music;
-            audio_play(new_music);
+        match key {
+            Key::Pause => self.game_pause(!self.paused),
+            Key::Mute => {
+                let new_music = !self.music;
+                self.music = new_music;
+                audio_play(new_music);
+            }
+            Key::Escape => self
+                .dispatch
+                .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init))),
+            _ => match cheat_handler(self) {
+                CheatHandler::LevelSelect => cheat_level_select(self),
+                CheatHandler::CodeEntry => cheat_code_entry(self, key),
+            },
         }
-        Key::Escape => game
-            .dispatch
-            .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init))),
-        _ => match cheat_handler(game) {
-            CheatHandler::LevelSelect => cheat_level_select(game),
-            CheatHandler::CodeEntry => cheat_code_entry(game, key),
-        },
-    }
-}
-
-pub(crate) fn do_game_drawer(game: &mut Game) {
-    if !game.frame {
-        return;
     }
 
-    // Matches the C original's DoGameDrawer order: level and robots (including
-    // the flushing toilet) are drawn in GM_TOILET mode; only miner/rope/clock
-    // are skipped, so Willy visibly disappears into the toilet during the flush.
-    game.levels.drawer(&mut game.video, game.flash);
-    game.robots.drawer(&mut game.video);
+    pub(crate) fn do_game_drawer(&mut self) {
+        if !self.frame {
+            return;
+        }
 
-    if game.music {
-        game_draw_lives(game);
-    }
+        // Matches the C original's DoGameDrawer order: level and robots (including
+        // the flushing toilet) are drawn in GM_TOILET mode; only miner/rope/clock
+        // are skipped, so Willy visibly disappears into the toilet during the flush.
+        self.levels.drawer(&mut self.video, self.flash);
+        self.robots.drawer(&mut self.video);
 
-    if game.mode == GameMode::Toilet {
-        return;
-    }
+        if self.music {
+            self.game_draw_lives();
+        }
 
-    // Miner and rope draw passes read game.miner directly now (Phase 5:
-    // the miner is a plain field, no lock).
-    game.miner_drawer();
-    game.rope.draw(
-        &mut game.miner,
-        &mut game.miner_willy_rope,
-        &mut game.video,
-        game.level,
-    );
+        if self.mode == GameMode::Toilet {
+            return;
+        }
 
-    if game.clock_redraw {
-        do_draw_clock(game);
+        // Miner and rope draw passes read self.miner directly now (Phase 5:
+        // the miner is a plain field, no lock).
+        self.miner_drawer();
+        self.rope.draw(
+            &mut self.miner,
+            &mut self.miner_willy_rope,
+            &mut self.video,
+            self.level,
+        );
+
+        if self.clock_redraw {
+            self.do_draw_clock();
+        }
     }
 }
 
@@ -409,343 +412,346 @@ const CLOCK_MINUTE_TENS_SLOT: usize = 13;
 const CLOCK_MINUTE_ONES_SLOT: usize = 16;
 const CLOCK_AM_PM_SLOT: usize = 19;
 
-pub(crate) fn do_draw_clock(game: &mut Game) {
-    let mut text: Vec<u8> = vec![
-        0x1, 0x0, 0x2, 0x7, b' ', 0x2, 0x6, b' ', 0x2, 0x5, b':', 0x2, 0x4, b' ', 0x2, 0x3, b' ',
-        0x2, 0x2, b' ', 0x2, 0x1, b'm', 0,
-    ];
+impl Game {
+    pub(crate) fn do_draw_clock(&mut self) {
+        let mut text: Vec<u8> = vec![
+            0x1, 0x0, 0x2, 0x7, b' ', 0x2, 0x6, b' ', 0x2, 0x5, b':', 0x2, 0x4, b' ', 0x2, 0x3,
+            b' ', 0x2, 0x2, b' ', 0x2, 0x1, b'm', 0,
+        ];
 
-    let score_clock = game.score_clock;
+        let score_clock = self.score_clock;
 
-    text[CLOCK_AM_PM_SLOT] = if score_clock.pm { b'p' } else { b'a' };
-    text[CLOCK_MINUTE_ONES_SLOT] = (score_clock.minute % 10) + b'0';
-    text[CLOCK_MINUTE_TENS_SLOT] = (score_clock.minute / 10) + b'0';
-    text[CLOCK_HOUR_ONES_SLOT] = (score_clock.hour % 10) + b'0';
-    if score_clock.hour > 9 {
-        text[CLOCK_HOUR_TENS_SLOT] = (score_clock.hour / 10) + b'0';
-    }
+        text[CLOCK_AM_PM_SLOT] = if score_clock.pm { b'p' } else { b'a' };
+        text[CLOCK_MINUTE_ONES_SLOT] = (score_clock.minute % 10) + b'0';
+        text[CLOCK_MINUTE_TENS_SLOT] = (score_clock.minute / 10) + b'0';
+        text[CLOCK_HOUR_ONES_SLOT] = (score_clock.hour % 10) + b'0';
+        if score_clock.hour > 9 {
+            text[CLOCK_HOUR_TENS_SLOT] = (score_clock.hour / 10) + b'0';
+        }
 
-    game.video.write_large(
-        WIDTH - 60,
-        i32::try_from(STATUS).expect("STATUS row fits i32"),
-        &text[..],
-    );
-    game.clock_redraw = false;
-}
-
-pub(crate) fn do_pause_ticker(game: &mut Game) {
-    // Plain RMW: read the old value, increment, compare the old (atomic
-    // fetch_add returned the pre-increment value too).
-    let old_anim = game.pause_anim;
-    game.pause_anim += 1;
-    if old_anim == PAUSE_ANIM_WRAP {
-        game.pause_anim = 1;
-    }
-}
-
-pub(crate) fn do_pause_drawer(game: &mut Game) {
-    if game.pause_anim == PAUSE_ANIM_WRAP {
-        game.levels.set_border(&mut game.video);
-        game.video.cycle_colours();
-    }
-}
-
-pub(crate) fn game_game_reset(game: &mut Game) {
-    // gameScoreItems = 0
-    game.score_items = 0;
-
-    // gameScoreClock[0] = 0; gameScoreClock[1] = 7; gameScoreClock[2] = 0
-    game.score_clock = ClockTime::default();
-
-    // DoClockUpdate = do_draw_clock
-    game.clock_redraw = true;
-
-    // gameClockTicks = 0
-    game.clock_ticks = 0;
-
-    // gamePaused = 0 (both halves of the old combined int, for exact
-    // reset-state parity: the Pause phase's sole entry re-seeds the
-    // counter to 1 anyway)
-    game.paused = false;
-    game.pause_anim = 0;
-
-    // C: Miner_SetSeq(0, 20)
-    game.miner_fx.set_seq(0, 20);
-
-    // gameLives = 7
-    game.lives = 7;
-
-    // audio_music(MUS_GAME, gameMusic)
-    let music = game.music;
-    audio_music(MusicScore::Game, music);
-}
-
-pub(crate) fn game_cheat_enabled(game: &mut Game) {
-    if game.paused {
-        // gameFrame = 1
-        game.frame = true;
-
-        // Pause with cheat: no ticker, no drawer.
-        game.dispatch
-            .set_screen(Screen::Game(GamePhase::PauseCheat));
-
-        // game_draw_status(); game.video.set_border(levelBorder[gameLevel])
-        game_draw_status(game);
-        let level = game.level;
-        game.video.set_border(
-            u8::try_from(LEVEL_BORDER[usize::try_from(level).expect("level 0..59")])
-                .expect("border palette index"),
+        self.video.write_large(
+            WIDTH - 60,
+            i32::try_from(STATUS).expect("STATUS row fits i32"),
+            &text[..],
         );
+        self.clock_redraw = false;
     }
 
-    // cheatEnabled = 1
-    game.cheat_enabled = true;
-
-    // C: Robots_DrawCheat()
-    RobotsState::draw_cheat(&mut game.video);
-}
-
-pub(crate) fn game_change_level(game: &mut Game, dir: Direction) {
-    // int level = level_dir(dir)
-    let level = level_dir(game.level, dir);
-
-    // Special case for R_ABOVE from THEDRIVE or FIRSTLANDING
-    if dir == Direction::Above
-        && ((level == THEDRIVE && game.miner.x > 22 && game.miner.x < 32)
-            || (level == FIRSTLANDING && game.miner.x > 182))
-    {
-        // minerWilly.air = 2; return
-        game.miner.air = 2;
-        return;
-    }
-
-    // gameLevel = level
-    game.level = level;
-
-    // Update minerWilly based on direction
-    match dir {
-        Direction::Above => {
-            // minerWilly.y = 13 * 8 = 104
-            game.miner.y = 13 * 8;
-            // minerWilly.x = (minerWilly.tile & 31) * 8
-            game.miner.x = (game.miner.tile & 31) * 8;
-            // minerWilly.tile = 13 * 32 + (minerWilly.tile & 31)
-            game.miner.tile = 13 * 32 + (game.miner.tile & 31);
-            // minerWilly.align = 4
-            game.miner.align = 4;
-            // minerWilly.air = 0
-            game.miner.air = 0;
-        }
-        Direction::Right => {
-            // minerWilly.x = 0
-            game.miner.x = 0;
-            // minerWilly.tile &= ~31
-            game.miner.tile &= !31;
-        }
-        Direction::Below => {
-            // if (minerWilly.air < 11) { minerWilly.air = 2; }
-            if game.miner.air < 11 {
-                game.miner.air = 2;
-            }
-            // minerWilly.y = 0
-            game.miner.y = 0;
-            // minerWilly.tile &= 31
-            game.miner.tile &= 31;
-        }
-        Direction::Left => {
-            // minerWilly.x = 30 * 8 = 240
-            game.miner.x = 30 * 8;
-            // minerWilly.tile |= 30
-            game.miner.tile |= 30;
+    pub(crate) fn do_pause_ticker(&mut self) {
+        // Plain RMW: read the old value, increment, compare the old (atomic
+        // fetch_add returned the pre-increment value too).
+        let old_anim = self.pause_anim;
+        self.pause_anim += 1;
+        if old_anim == PAUSE_ANIM_WRAP {
+            self.pause_anim = 1;
         }
     }
 
-    game_init_room(game);
-}
+    pub(crate) fn do_pause_drawer(&mut self) {
+        if self.pause_anim == PAUSE_ANIM_WRAP {
+            self.levels.set_border(&mut self.video);
+            self.video.cycle_colours();
+        }
+    }
 
-pub(crate) fn do_draw_once(game: &mut Game) {
-    do_game_drawer(game);
+    pub(crate) fn game_game_reset(&mut self) {
+        // gameScoreItems = 0
+        self.score_items = 0;
 
-    // The old DRAWER-slot clear after the one-shot draw.
-    game.dispatch
-        .set_screen(Screen::Game(GamePhase::PauseCheat));
-}
+        // gameScoreClock[0] = 0; gameScoreClock[1] = 7; gameScoreClock[2] = 0
+        self.score_clock = ClockTime::default();
 
-pub(crate) fn do_game_ticker(game: &mut Game) {
-    // Inactivity check: pause after 5 minutes when music stopped
-    if !game.music {
-        let old = game.inactivity_timer;
-        game.inactivity_timer += 1;
-        if old == 256 * 5 && game.mode < GameMode::Running {
-            game_pause(game, true);
+        // DoClockUpdate = do_draw_clock
+        self.clock_redraw = true;
+
+        // gameClockTicks = 0
+        self.clock_ticks = 0;
+
+        // gamePaused = 0 (both halves of the old combined int, for exact
+        // reset-state parity: the Pause phase's sole entry re-seeds the
+        // counter to 1 anyway)
+        self.paused = false;
+        self.pause_anim = 0;
+
+        // C: Miner_SetSeq(0, 20)
+        self.miner_fx.set_seq(0, 20);
+
+        // gameLives = 7
+        self.lives = 7;
+
+        // audio_music(MUS_GAME, gameMusic)
+        let music = self.music;
+        audio_music(MusicScore::Game, music);
+    }
+
+    pub(crate) fn game_cheat_enabled(&mut self) {
+        if self.paused {
+            // gameFrame = 1
+            self.frame = true;
+
+            // Pause with cheat: no ticker, no drawer.
+            self.dispatch
+                .set_screen(Screen::Game(GamePhase::PauseCheat));
+
+            // game_draw_status(); self.video.set_border(levelBorder[gameLevel])
+            self.game_draw_status();
+            let level = self.level;
+            self.video.set_border(
+                u8::try_from(LEVEL_BORDER[usize::try_from(level).expect("level 0..59")])
+                    .expect("border palette index"),
+            );
+        }
+
+        // cheatEnabled = 1
+        self.cheat_enabled = true;
+
+        // C: Robots_DrawCheat()
+        RobotsState::draw_cheat(&mut self.video);
+    }
+
+    pub(crate) fn game_change_level(&mut self, dir: Direction) {
+        // int level = level_dir(dir)
+        let level = level_dir(self.level, dir);
+
+        // Special case for R_ABOVE from THEDRIVE or FIRSTLANDING
+        if dir == Direction::Above
+            && ((level == THEDRIVE && self.miner.x > 22 && self.miner.x < 32)
+                || (level == FIRSTLANDING && self.miner.x > 182))
+        {
+            // minerWilly.air = 2; return
+            self.miner.air = 2;
             return;
         }
-    }
 
-    // Miner animation
-    if game.music {
-        game.miner_fx.inc_seq();
-    }
+        // gameLevel = level
+        self.level = level;
 
-    // Update game frame
-    let frame = timer_update(&mut game.timer);
-    game.frame = frame != 0;
-    if frame == 0 {
-        return;
-    }
-
-    // Tick level and robots.
-    game.levels.ticker();
-    game.robots.ticker(&game.miner, game.clock_ticks);
-
-    // GM_TOILET mode: return to title after timeout
-    if game.mode == GameMode::Toilet {
-        let old_ticks = game.clock_ticks;
-        game.clock_ticks += 1;
-        if old_ticks == 256 {
-            game.dispatch
-                .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
+        // Update minerWilly based on direction
+        match dir {
+            Direction::Above => {
+                // minerWilly.y = 13 * 8 = 104
+                self.miner.y = 13 * 8;
+                // minerWilly.x = (minerWilly.tile & 31) * 8
+                self.miner.x = (self.miner.tile & 31) * 8;
+                // minerWilly.tile = 13 * 32 + (minerWilly.tile & 31)
+                self.miner.tile = 13 * 32 + (self.miner.tile & 31);
+                // minerWilly.align = 4
+                self.miner.align = 4;
+                // minerWilly.air = 0
+                self.miner.air = 0;
+            }
+            Direction::Right => {
+                // minerWilly.x = 0
+                self.miner.x = 0;
+                // minerWilly.tile &= ~31
+                self.miner.tile &= !31;
+            }
+            Direction::Below => {
+                // if (minerWilly.air < 11) { minerWilly.air = 2; }
+                if self.miner.air < 11 {
+                    self.miner.air = 2;
+                }
+                // minerWilly.y = 0
+                self.miner.y = 0;
+                // minerWilly.tile &= 31
+                self.miner.tile &= 31;
+            }
+            Direction::Left => {
+                // minerWilly.x = 30 * 8 = 240
+                self.miner.x = 30 * 8;
+                // minerWilly.tile |= 30
+                self.miner.tile |= 30;
+            }
         }
-        return;
+
+        self.game_init_room();
     }
 
-    // Tick miner
-    game.miner_ticker();
+    pub(crate) fn do_draw_once(&mut self) {
+        self.do_game_drawer();
 
-    // GM_RUNNING mode
-    if game.mode == GameMode::Running {
-        game.miner.frame |= 1;
+        // The old DRAWER-slot clear after the one-shot draw.
+        self.dispatch
+            .set_screen(Screen::Game(GamePhase::PauseCheat));
+    }
 
-        if game.miner.x == 224 && game.level == THEBATHROOM {
-            game.mode = GameMode::Toilet;
-            game.robots.flush();
-            game.clock_ticks = 0;
+    pub(crate) fn do_game_ticker(&mut self) {
+        // Inactivity check: pause after 5 minutes when music stopped
+        if !self.music {
+            let old = self.inactivity_timer;
+            self.inactivity_timer += 1;
+            if old == 256 * 5 && self.mode < GameMode::Running {
+                self.game_pause(true);
+                return;
+            }
         }
-        return;
+
+        // Miner animation
+        if self.music {
+            self.miner_fx.inc_seq();
+        }
+
+        // Update game frame
+        let frame = timer_update(&mut self.timer);
+        self.frame = frame != 0;
+        if frame == 0 {
+            return;
+        }
+
+        // Tick level and robots.
+        self.levels.ticker();
+        self.robots.ticker(&self.miner, self.clock_ticks);
+
+        // GM_TOILET mode: return to title after timeout
+        if self.mode == GameMode::Toilet {
+            let old_ticks = self.clock_ticks;
+            self.clock_ticks += 1;
+            if old_ticks == 256 {
+                self.dispatch
+                    .queue_pending(Pending::Enter(Screen::Title(TitlePhase::Init)));
+            }
+            return;
+        }
+
+        // Tick miner
+        self.miner_ticker();
+
+        // GM_RUNNING mode
+        if self.mode == GameMode::Running {
+            self.miner.frame |= 1;
+
+            if self.miner.x == 224 && self.level == THEBATHROOM {
+                self.mode = GameMode::Toilet;
+                self.robots.flush();
+                self.clock_ticks = 0;
+            }
+            return;
+        }
+
+        // GM_MARIA mode: check for victory
+        if self.mode == GameMode::Maria
+            && self.level == MASTERBEDROOM
+            && self.miner.air == 0
+            && self.miner.x == 40
+        {
+            self.mode = GameMode::Running;
+        }
+
+        // Tick rope
+        self.rope.tick();
+
+        // Tick clock
+        self.clock_ticker();
     }
 
-    // GM_MARIA mode: check for victory
-    if game.mode == GameMode::Maria
-        && game.level == MASTERBEDROOM
-        && game.miner.air == 0
-        && game.miner.x == 40
-    {
-        game.mode = GameMode::Running;
+    pub(crate) fn game_got_item(&mut self, pan_x: i32) {
+        // gameScoreItems++
+        self.score_items += 1;
+
+        // game_draw_status()
+        self.game_draw_status();
+
+        // if (--itemCount == 0) { gameMode = GM_MARIA; }
+        // (atomic fetch_sub returned the pre-decrement value; `--itemCount == 0`
+        // compares after decrementing, exactly like this)
+        self.item_count -= 1;
+        if self.item_count == 0 {
+            self.mode = GameMode::Maria;
+        }
+
+        // C: audioPanX = minerWilly.x; Audio_Sfx(SFX_ITEM). pan_x is passed in
+        // because the caller reads self.miner.x (borrow-wise the field is
+        // borrowed for the call).
+        audio_sfx(Sfx::Item, pan_x);
     }
 
-    // Tick rope
-    game.rope.tick();
+    // Port of C's ClockTicker; called once per game frame from do_game_ticker.
+    pub(crate) fn clock_ticker(&mut self) {
+        // [ed: porting comments over directly]
+        // 256 frames = 1 game minute
+        // 19 game hours = 6.75... actual hours (19 * 60 * 256 / 12 / 60 / 60)
+        // there's a guy on YouTube that can do it in less than 20m
+        //  (2m15s using cheat mode)
+        // Plain RMW: read the old value first (the atomic fetch_add returned
+        // the pre-increment value), so `< 256` matches C's
+        // `gameClockTicks++ < 256` exactly (a tick fires on the 257th call).
+        let old = self.clock_ticks;
+        self.clock_ticks += 1;
+        if old < 256 {
+            return;
+        }
 
-    // Tick clock
-    clock_ticker(game);
-}
+        self.clock_ticks = 0;
 
-pub(crate) fn game_got_item(game: &mut Game, pan_x: i32) {
-    // gameScoreItems++
-    game.score_items += 1;
+        let flipped_to_am = self.score_clock.tick_minute();
+        if flipped_to_am && self.mode < GameMode::Maria {
+            self.dispatch
+                .queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));
+        }
 
-    // game_draw_status()
-    game_draw_status(game);
-
-    // if (--itemCount == 0) { gameMode = GM_MARIA; }
-    // (atomic fetch_sub returned the pre-decrement value; `--itemCount == 0`
-    // compares after decrementing, exactly like this)
-    game.item_count -= 1;
-    if game.item_count == 0 {
-        game.mode = GameMode::Maria;
+        self.clock_redraw = true;
     }
 
-    // C: audioPanX = minerWilly.x; Audio_Sfx(SFX_ITEM). pan_x is passed in
-    // because the caller reads game.miner.x (borrow-wise the field is
-    // borrowed for the call).
-    audio_sfx(Sfx::Item, pan_x);
-}
+    pub(crate) fn game_draw_lives(&mut self) {
+        let lives = usize::try_from(self.lives).expect("lives >= 0 at draw");
 
-// Port of C's ClockTicker; called once per game frame from do_game_ticker.
-pub(crate) fn clock_ticker(game: &mut Game) {
-    // [ed: porting comments over directly]
-    // 256 frames = 1 game minute
-    // 19 game hours = 6.75... actual hours (19 * 60 * 256 / 12 / 60 / 60)
-    // there's a guy on YouTube that can do it in less than 20m
-    //  (2m15s using cheat mode)
-    // Plain RMW: read the old value first (the atomic fetch_add returned
-    // the pre-increment value), so `< 256` matches C's
-    // `gameClockTicks++ < 256` exactly (a tick fires on the 257th call).
-    let old = game.clock_ticks;
-    game.clock_ticks += 1;
-    if old < 256 {
-        return;
+        for (l, &ink) in LIFE_INK.iter().enumerate().take(lives) {
+            let pos = LIVES + l * 16;
+            // Upstream a53b948: lives animate with musicClock >> 4, as in the original.
+            miner_draw_sprite(
+                &mut self.video,
+                i32::try_from(pos).expect("lives row position fits i32"),
+                0x0,
+                ink,
+                audio_music_clock() >> 4,
+            );
+        }
     }
 
-    game.clock_ticks = 0;
+    pub(crate) fn game_draw_status(&mut self) {
+        // self.video.pixel_paper_fill(128 * WIDTH, 64 * WIDTH, 0x0);
+        self.video.pixel_paper_fill(128 * WIDTH, 64 * WIDTH, 0x0);
 
-    let flipped_to_am = game.score_clock.tick_minute();
-    if flipped_to_am && game.mode < GameMode::Maria {
-        game.dispatch
-            .queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));
-    }
+        // self.video.pixel_ink_fill(129 * WIDTH, 8 * WIDTH, 0x6);
+        self.video.pixel_ink_fill(129 * WIDTH, 8 * WIDTH, 0x6);
 
-    game.clock_redraw = true;
-}
-
-pub(crate) fn game_draw_lives(game: &mut Game) {
-    let lives = usize::try_from(game.lives).expect("lives >= 0 at draw");
-
-    for (l, &ink) in LIFE_INK.iter().enumerate().take(lives) {
-        let pos = LIVES + l * 16;
-        // Upstream a53b948: lives animate with musicClock >> 4, as in the original.
-        miner_draw_sprite(
-            &mut game.video,
-            i32::try_from(pos).expect("lives row position fits i32"),
-            0x0,
-            ink,
-            audio_music_clock() >> 4,
+        // self.video.write_large(4, STATUS, "\x1\x0\x2\x1" "I" "\x2\x2" "t" "\x2\x3" "e" "\x2\x4" "m" "\x2\x5" "s");
+        // Using vec! for the byte string as requested
+        let items_label: Vec<u8> = vec![
+            0x1, 0x0, 0x2, 0x1, b'I', 0x2, 0x2, b't', 0x2, 0x3, b'e', 0x2, 0x4, b'm', 0x2, 0x5,
+            b's', 0,
+        ];
+        self.video.write_large(
+            4,
+            i32::try_from(STATUS).expect("STATUS row fits i32"),
+            &items_label[..],
         );
+
+        // DrawItems() equivalent: the two digit slots of the items count sit at
+        // fixed offsets (tens [4], ones [7]) after the leading control pairs.
+        const ITEMS_TENS_SLOT: usize = 4;
+        const ITEMS_ONES_SLOT: usize = 7;
+
+        let score_items = self.score_items;
+        let mut items_text: Vec<u8> = vec![0x1, 0x0, 0x2, 0x6, b' ', 0x2, 0x7, b' ', 0];
+
+        items_text[ITEMS_ONES_SLOT] = (score_items % 10) + b'0';
+        if score_items > 9 {
+            items_text[ITEMS_TENS_SLOT] = (score_items / 10) + b'0';
+        }
+
+        self.video.write_large(
+            6 * 8 + 4,
+            i32::try_from(STATUS).expect("STATUS row fits i32"),
+            &items_text[..],
+        );
+
+        // do_draw_clock();
+        self.do_draw_clock();
+
+        // C: GameDrawLives();
+        self.game_draw_lives();
     }
-}
-
-pub(crate) fn game_draw_status(game: &mut Game) {
-    // game.video.pixel_paper_fill(128 * WIDTH, 64 * WIDTH, 0x0);
-    game.video.pixel_paper_fill(128 * WIDTH, 64 * WIDTH, 0x0);
-
-    // game.video.pixel_ink_fill(129 * WIDTH, 8 * WIDTH, 0x6);
-    game.video.pixel_ink_fill(129 * WIDTH, 8 * WIDTH, 0x6);
-
-    // game.video.write_large(4, STATUS, "\x1\x0\x2\x1" "I" "\x2\x2" "t" "\x2\x3" "e" "\x2\x4" "m" "\x2\x5" "s");
-    // Using vec! for the byte string as requested
-    let items_label: Vec<u8> = vec![
-        0x1, 0x0, 0x2, 0x1, b'I', 0x2, 0x2, b't', 0x2, 0x3, b'e', 0x2, 0x4, b'm', 0x2, 0x5, b's', 0,
-    ];
-    game.video.write_large(
-        4,
-        i32::try_from(STATUS).expect("STATUS row fits i32"),
-        &items_label[..],
-    );
-
-    // DrawItems() equivalent: the two digit slots of the items count sit at
-    // fixed offsets (tens [4], ones [7]) after the leading control pairs.
-    const ITEMS_TENS_SLOT: usize = 4;
-    const ITEMS_ONES_SLOT: usize = 7;
-
-    let score_items = game.score_items;
-    let mut items_text: Vec<u8> = vec![0x1, 0x0, 0x2, 0x6, b' ', 0x2, 0x7, b' ', 0];
-
-    items_text[ITEMS_ONES_SLOT] = (score_items % 10) + b'0';
-    if score_items > 9 {
-        items_text[ITEMS_TENS_SLOT] = (score_items / 10) + b'0';
-    }
-
-    game.video.write_large(
-        6 * 8 + 4,
-        i32::try_from(STATUS).expect("STATUS row fits i32"),
-        &items_text[..],
-    );
-
-    // do_draw_clock();
-    do_draw_clock(game);
-
-    // C: GameDrawLives();
-    game_draw_lives(game);
 }
 
 #[cfg(test)]
@@ -786,7 +792,7 @@ mod tests {
             world.miner.air = 0;
         };
         let change = |world: &mut Game, dir: Direction| {
-            game_change_level(world, dir);
+            world.game_change_level(dir);
         };
 
         // Guarded: entering The Drive from below with 22 < x < 32 is blocked.

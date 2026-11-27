@@ -123,7 +123,7 @@ pub(crate) fn run_pending(game: &mut Game) {
         }
         Pending::StartGame => crate::title::game_start(game),
         Pending::ReinitRoom => {
-            crate::game::game_init_room(game);
+            game.game_init_room();
         }
     }
 }
@@ -136,7 +136,7 @@ pub(crate) fn run_responder(game: &mut Game, key: Key) {
         Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_responder(game),
         Screen::Codes => crate::codes::do_codes_responder(game, key),
         Screen::Title(_) => crate::title::do_title_responder(game, key),
-        Screen::Game(_) => crate::game::do_game_responder(game, key),
+        Screen::Game(_) => game.do_game_responder(key),
         Screen::Loader(LoaderPhase::Enter | LoaderPhase::Bar)
         | Screen::Die(_)
         | Screen::GameOver(_) => {}
@@ -152,10 +152,10 @@ pub(crate) fn run_ticker(game: &mut Game) {
         Screen::Title(TitlePhase::Init) => crate::title::do_title_init(game),
         Screen::Title(TitlePhase::Scroll) => crate::title::do_title_ticker(game),
         Screen::Game(GamePhase::Init) => {
-            crate::game::game_init_room(game);
+            game.game_init_room();
         }
-        Screen::Game(GamePhase::Play) => crate::game::do_game_ticker(game),
-        Screen::Game(GamePhase::Pause) => crate::game::do_pause_ticker(game),
+        Screen::Game(GamePhase::Play) => game.do_game_ticker(),
+        Screen::Game(GamePhase::Pause) => game.do_pause_ticker(),
         Screen::Die(DiePhase::Init) => crate::die::die_init(game),
         Screen::Die(DiePhase::Anim) => crate::die::die_ticker(game),
         Screen::GameOver(GameOverPhase::Init) => crate::gameover::gameover_init(game),
@@ -174,9 +174,9 @@ pub(crate) fn run_drawer(game: &mut Game) {
         Screen::Loader(LoaderPhase::Ready) => crate::loader::do_loader_drawer3(game),
         Screen::Codes => crate::codes::do_codes_drawer(game),
         Screen::Title(_) => crate::title::do_title_drawer(game),
-        Screen::Game(GamePhase::Init | GamePhase::Play) => crate::game::do_game_drawer(game),
-        Screen::Game(GamePhase::Pause) => crate::game::do_pause_drawer(game),
-        Screen::Game(GamePhase::PausedDrawOnce) => crate::game::do_draw_once(game),
+        Screen::Game(GamePhase::Init | GamePhase::Play) => game.do_game_drawer(),
+        Screen::Game(GamePhase::Pause) => game.do_pause_drawer(),
+        Screen::Game(GamePhase::PausedDrawOnce) => game.do_draw_once(),
         Screen::Die(_) => crate::die::die_drawer(game),
         Screen::GameOver(_) => crate::gameover::gameover_drawer(game),
         Screen::Game(GamePhase::PauseCheat) => {}

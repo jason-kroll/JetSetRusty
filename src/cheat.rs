@@ -1,6 +1,6 @@
 use crate::common::Key;
 use crate::dispatch::Pending;
-use crate::game::{FIRSTLANDING, Game, game_cheat_enabled, game_pause};
+use crate::game::{FIRSTLANDING, Game};
 use crate::game_main::system_is_key;
 
 const CHEAT_CODE: &[u8] = b"writetyper";
@@ -71,7 +71,7 @@ pub(crate) fn cheat_level_select(game: &mut Game) {
     }
 
     if !system_is_key(Key::Enter) {
-        game_pause(game, false);
+        game.game_pause(false);
         return;
     }
 
@@ -121,7 +121,7 @@ pub(crate) fn cheat_code_entry(game: &mut Game, key: Key) {
         // Matches C: Game_Pause(0) on every non-advancing input — the
         // responder consumes any keystroke, and a stray key closes the
         // pause screen.
-        game_pause(game, false);
+        game.game_pause(false);
         return;
     }
 
@@ -129,7 +129,7 @@ pub(crate) fn cheat_code_entry(game: &mut Game, key: Key) {
         return;
     }
 
-    game_cheat_enabled(game);
+    game.game_cheat_enabled();
 }
 
 #[cfg(test)]

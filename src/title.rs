@@ -1,7 +1,7 @@
 use crate::audio::{MusicScore, audio_music, audio_music_playing};
 use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{GamePhase, Pending, Screen, TitlePhase};
-use crate::game::{Game, GameMode, game_draw_status, game_game_reset};
+use crate::game::{Game, GameMode};
 use crate::game_main::{do_quit, system_is_joy_fire};
 use crate::levels::level_item_count;
 use crate::robots::RobotsState;
@@ -52,8 +52,8 @@ const INK_ARG_SLOT: usize = 3;
 pub(crate) fn game_start(game: &mut Game) {
     game.video.pixel_fill(128 * WIDTH, 64 * WIDTH);
 
-    game_game_reset(game);
-    game_draw_status(game);
+    game.game_game_reset();
+    game.game_draw_status();
 
     game.level = THEBATHROOM;
     let debug_items = crate::game_main::DEBUG_ITEM_COUNT.load(Ordering::Relaxed);

@@ -15,9 +15,7 @@
 use crate::audio::audio_willy_sfx;
 use crate::common::Key;
 use crate::dispatch::{DiePhase, Pending, Screen};
-use crate::game::{
-    Direction, Facing, Game, GameMode, Miner, NIGHTMAREROOM, game_change_level, game_got_item,
-};
+use crate::game::{Direction, Facing, Game, GameMode, Miner, NIGHTMAREROOM};
 use crate::game_main::{
     system_is_joy_fire, system_is_joy_left, system_is_joy_right, system_is_key,
 };
@@ -352,7 +350,7 @@ impl Game {
             }
 
             if self.miner.x == 30 * 8 {
-                game_change_level(self, Direction::Right);
+                self.game_change_level(Direction::Right);
                 return;
             }
 
@@ -380,7 +378,7 @@ impl Game {
             }
 
             if self.miner.x == 0 {
-                game_change_level(self, Direction::Left);
+                self.game_change_level(Direction::Left);
                 return;
             }
 
@@ -463,7 +461,7 @@ impl Game {
                 &|t| self.levels.tile_type(t, air, jump),
             ) {
                 JumpOutcome::Above => {
-                    game_change_level(self, Direction::Above);
+                    self.game_change_level(Direction::Above);
                     return;
                 }
                 JumpOutcome::BumpHead { y, tile } => {
@@ -509,7 +507,7 @@ impl Game {
                 self.levels.tile_type(t, air, jump)
             }) {
                 GroundOutcome::Below => {
-                    game_change_level(self, Direction::Below);
+                    self.game_change_level(Direction::Below);
                     return;
                 }
                 GroundOutcome::HarmPass => {
@@ -556,7 +554,7 @@ impl Game {
         self.do_miner_ticker();
 
         if self.miner.y < 0 {
-            game_change_level(self, Direction::Above);
+            self.game_change_level(Direction::Above);
         }
     }
 }
@@ -609,7 +607,7 @@ impl Game {
         for _ in 0..align {
             if self.levels.tile_type(tile, air, jump) == TileType::Item {
                 self.levels.erase_item(self.level, tile);
-                game_got_item(self, self.miner.x);
+                self.game_got_item(self.miner.x);
             }
             tile += adj;
             adj ^= 30;
