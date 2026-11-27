@@ -271,8 +271,14 @@ to attach to.
    predicted: replay's per-frame snapshot matches exactly (goldens
    byte-identical); live play snapshots after the full event drain, a
    within-frame-ordering-only delta noted in AGENTS.md's deviations.
-5. **AUDIO-MESSAGE-PASSING (new plan).** Make the `Mixer` pure, send it
-   `AudioCommand`s, and publish the back-channel through atomics.
+5. **AUDIO-MESSAGE-PASSING - done.** The `Mixer` is pure and receives
+   `AudioCommand`s queued on `Game` (plans/AUDIO-MESSAGE-PASSING.md,
+   phases A1-A2, `a17f852` last); the back-channel is the
+   `MUSIC_PLAYING`/`MUSIC_CLOCK` atomics. Golden-safety came from
+   draining the queue at every dispatch step boundary and before each
+   back-channel read, which reproduces the old synchronous apply for
+   both audited same-frame read-after-write sites. Historical audit
+   notes kept below.
    - Golden-safe in principle for the rendered samples: replay renders
      a frame's samples after `game_frame` (replay.rs:279-290), so
      applying the frame's queued commands just before rendering is
@@ -320,5 +326,7 @@ complete (`bdff85a` last): free fns taking `&mut Game` are gone except
 dispatch.rs's `run_*`; behaviour lives on `impl Game` and the module
 fx types. Step 4 (PLATFORM-SEAM) complete (`3a8a3ff` last): game code
 reads a per-frame `FrameInput` from a `Platform` impl instead of
-platform statics; no `thread_local!` remains. Next on this roadmap:
-step 5 (AUDIO-MESSAGE-PASSING).
+platform statics; no `thread_local!` remains. Step 5
+(AUDIO-MESSAGE-PASSING) complete (`a17f852` last): the mixer is pure,
+game code queues `AudioCommand`s, back-channel via atomics. Next on
+this roadmap: step 6 (DOMAIN-TYPES).

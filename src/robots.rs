@@ -10,7 +10,7 @@
 // robots.c and nothing else referenced it, so after this port it is
 // Rust-private: no `#[repr(C)]`, no `#[no_mangle]` globals.
 
-use crate::audio::{Sfx, audio_sfx};
+use crate::audio::{AudioCommand, Sfx};
 use crate::common::WIDTH;
 use crate::game::{LIVES, MASTERBEDROOM, Miner};
 use crate::video::Video;
@@ -103,7 +103,7 @@ impl Robot {
         self.min
     }
 
-    fn step(&mut self, miner: &Miner, clock_ticks: i32) {
+    fn step(&mut self, miner: &Miner, clock_ticks: i32, audio_cmds: &mut Vec<AudioCommand>) {
         match self.move_ {
             Move::Nothing => {}
             Move::Left => do_move_left(self),
@@ -111,8 +111,8 @@ impl Robot {
             Move::Up => do_move_up(self),
             Move::Down => do_move_down(self),
             Move::Static => do_move_static(self),
-            Move::ArrowLeft => do_move_arrow_left(self),
-            Move::ArrowRight => do_move_arrow_right(self),
+            Move::ArrowLeft => do_move_arrow_left(self, audio_cmds),
+            Move::ArrowRight => do_move_arrow_right(self, audio_cmds),
             Move::Maria => do_move_maria(self, miner, clock_ticks),
         }
     }
@@ -1304,15 +1304,15 @@ fn arrow_step_right(robot: &mut Robot) -> bool {
     fire
 }
 
-fn do_move_arrow_left(robot: &mut Robot) {
+fn do_move_arrow_left(robot: &mut Robot, audio_cmds: &mut Vec<AudioCommand>) {
     if arrow_step_left(robot) {
-        audio_sfx(Sfx::Arrow, 256);
+        audio_cmds.push(AudioCommand::Sfx(Sfx::Arrow, 256));
     }
 }
 
-fn do_move_arrow_right(robot: &mut Robot) {
+fn do_move_arrow_right(robot: &mut Robot, audio_cmds: &mut Vec<AudioCommand>) {
     if arrow_step_right(robot) {
-        audio_sfx(Sfx::Arrow, 0);
+        audio_cmds.push(AudioCommand::Sfx(Sfx::Arrow, 0));
     }
 }
 
@@ -1353,9 +1353,14 @@ impl RobotsState {
     // C: Robots_Ticker. One load per tick: nothing inside the loop writes
     // clock_ticks (the clock writes in do_game_ticker run after this
     // returns), so this is unobservable versus loading inside each step.
-    pub(crate) fn ticker(&mut self, miner: &Miner, clock_ticks: i32) {
+    pub(crate) fn ticker(
+        &mut self,
+        miner: &Miner,
+        clock_ticks: i32,
+        audio_cmds: &mut Vec<AudioCommand>,
+    ) {
         for robot in self.this.iter_mut() {
-            robot.step(miner, clock_ticks);
+            robot.step(miner, clock_ticks, audio_cmds);
         }
     }
 
@@ -1511,6 +1516,7 @@ mod tests {
                 ..Default::default()
             },
             0,
+            &mut Vec::new(),
         ); // high, standing
         assert_eq!(r.anim.index, 3);
         r.step(
@@ -1519,6 +1525,7 @@ mod tests {
                 ..Default::default()
             },
             0,
+            &mut Vec::new(),
         ); // mid, standing
         assert_eq!(r.anim.index, 2);
         r.step(
@@ -1528,6 +1535,7 @@ mod tests {
                 ..Default::default()
             },
             0,
+            &mut Vec::new(),
         ); // airborne
         assert_eq!(r.anim.index, 0); // (0 & 2) >> 1
         r.step(
@@ -1537,6 +1545,7 @@ mod tests {
                 ..Default::default()
             },
             2,
+            &mut Vec::new(),
         );
         assert_eq!(r.anim.index, 1); // (2 & 2) >> 1
         r.step(
@@ -1546,6 +1555,7 @@ mod tests {
                 ..Default::default()
             },
             3,
+            &mut Vec::new(),
         );
         assert_eq!(r.anim.index, 1); // (3 & 2) >> 1
     }
@@ -1632,7 +1642,7 @@ mod tests {
             Move::Maria,
         ] {
             let mut r = walker(move_);
-            r.step(&Miner::default(), 0);
+            r.step(&Miner::default(), 0, &mut Vec::new());
         }
     }
 }

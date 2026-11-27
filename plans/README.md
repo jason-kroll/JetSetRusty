@@ -11,11 +11,7 @@ Read it first when judging whether a proposed change is worth making.
 
 ## Open
 
-| Document | State |
-|---|---|
-| [AUDIO-MESSAGE-PASSING.md](AUDIO-MESSAGE-PASSING.md) | **Open** (roadmap step 5, written at `81bdb9f`): pure `Mixer` + `AudioCommand` queue on `Game`, back-channel via atomics, drains at dispatch step boundaries. Phases A1-A3 plus docs. |
-
-New work (for example deeper per-room golden coverage beyond the
+None. New work (for example deeper per-room golden coverage beyond the
 left-edge sweeps) needs a new plan document, not the reopening of a
 COMPLETE one.
 
@@ -23,6 +19,7 @@ COMPLETE one.
 
 | Document | What it did |
 |---|---|
+| [AUDIO-MESSAGE-PASSING.md](AUDIO-MESSAGE-PASSING.md) | Roadmap step 5: pure `Mixer` driven by `AudioCommand`s queued on `Game` (drained at dispatch step boundaries and before back-channel reads), back-channel via `MUSIC_PLAYING`/`MUSIC_CLOCK` atomics; the only `Mutex` left is the mixer's. Phases A1-A2, `a17f852` last, docs in the final commit. |
 | [PLATFORM-SEAM.md](PLATFORM-SEAM.md) | Roadmap step 4: `Platform` trait with `SdlPlatform` (game_main.rs) and `ReplayPlatform` (replay.rs); game code reads a per-frame `FrameInput` (platform.rs) instead of `game_main` statics; no `thread_local!` left. Phases P1-P3, `3a8a3ff` last, docs in the final commit. |
 | [METHODS.md](METHODS.md) | Roadmap step 3: converted the free fns taking `&mut Game` into methods on the owning types (`impl Game` orchestrators, `impl RobotsState`/`RopeState`/`LevelsFx`/... module methods; dispatch `run_*` stay free per Rule C), phases M1-M6, `bdff85a` last, docs in the final commit. |
 | [ATOMIC-MIRRORS-AND-LOCK-CHOREOGRAPHY.md](ATOMIC-MIRRORS-AND-LOCK-CHOREOGRAPHY.md) | Removed the `miner_air`/`miner_jump` atomic mirrors and the drop-guard-before-sync choreography; one miner lock per pass, passed down as `&mut Miner`. |

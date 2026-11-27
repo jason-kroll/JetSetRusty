@@ -1,4 +1,4 @@
-use crate::audio::{MusicScore, audio_music, audio_music_playing};
+use crate::audio::{AudioCommand, MusicScore};
 use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{GamePhase, Pending, Screen, TitlePhase};
 use crate::game::{Game, GameMode};
@@ -79,7 +79,7 @@ impl Game {
     }
 
     pub(crate) fn do_title_ticker(&mut self) {
-        if audio_music_playing() {
+        if self.audio_music_playing() {
             let fx = &mut self.title_fx;
             if self.flash {
                 fx.text_jsw[PAPER_ARG_SLOT] = b'\x0b';
@@ -113,7 +113,7 @@ impl Game {
     }
 
     pub(crate) fn do_title_drawer(&mut self) {
-        if audio_music_playing() {
+        if self.audio_music_playing() {
             let text_jsw = &self.title_fx.text_jsw;
             for &tile in TITLE_JSW.iter() {
                 self.video.write(tile_2_pixel(tile), &text_jsw[..]);
@@ -218,7 +218,7 @@ impl Game {
             fx.colour_cycle = 1;
         }
 
-        audio_music(MusicScore::Title, true);
+        self.send_audio(AudioCommand::Music(MusicScore::Title, true));
 
         self.dispatch.set_screen(Screen::Title(TitlePhase::Scroll));
     }

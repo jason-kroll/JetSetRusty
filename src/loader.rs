@@ -1,4 +1,4 @@
-use crate::audio::{MusicScore, audio_music, audio_music_playing};
+use crate::audio::{AudioCommand, MusicScore};
 use crate::common::{HEIGHT, WIDTH};
 use crate::dispatch::{LoaderPhase, Pending, Screen, TitlePhase};
 use crate::game::Game;
@@ -57,7 +57,7 @@ impl Game {
     }
 
     pub(crate) fn do_loader_drawer2(&mut self) {
-        if audio_music_playing() {
+        if self.audio_music_playing() {
             return;
         }
 
@@ -99,7 +99,7 @@ impl Game {
             &build_with_ink[..],
         );
 
-        audio_music(MusicScore::Loader, true);
+        self.send_audio(AudioCommand::Music(MusicScore::Loader, true));
         self.dispatch.set_screen(Screen::Loader(LoaderPhase::Bar));
     }
 }

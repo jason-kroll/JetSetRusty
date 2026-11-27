@@ -1,4 +1,4 @@
-use crate::audio::{Sfx, audio_reduce_music_speed, audio_sfx};
+use crate::audio::{AudioCommand, Sfx};
 use crate::common::WIDTH;
 use crate::dispatch::{DiePhase, GameOverPhase, GamePhase, Pending, Screen};
 use crate::game::{Game, LIVES};
@@ -36,7 +36,7 @@ impl Game {
             0x0,
         );
         self.miner_fx.restore(&mut self.miner);
-        audio_reduce_music_speed();
+        self.send_audio(AudioCommand::ReduceMusicSpeed);
         self.dispatch
             .queue_pending(Pending::Enter(Screen::Game(GamePhase::Init)));
     }
@@ -47,7 +47,7 @@ impl Game {
         self.video.set_border(0x0);
         self.video.pixel_paper_fill(0, 128 * WIDTH, 0x0);
         let pan = self.miner.x;
-        audio_sfx(Sfx::Die, pan);
+        self.send_audio(AudioCommand::Sfx(Sfx::Die, pan));
         self.dispatch.set_screen(Screen::Die(DiePhase::Anim));
     }
 }

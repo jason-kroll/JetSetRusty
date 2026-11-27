@@ -17,7 +17,7 @@ use sdl3::render::{BlendMode, ScaleMode, Texture, WindowCanvas};
 use sdl3::{AudioSubsystem, EventPump, JoystickSubsystem, Sdl, VideoSubsystem};
 use std::process::ExitCode;
 
-use crate::audio::{SAMPLERATE, audio_init, audio_output};
+use crate::audio::{SAMPLERATE, audio_output};
 
 // libc rand/srand are vendored in safe Rust in src/rng.rs (glibc's TYPE_3
 // generator, pinned to libc's exact sequence by tests there), so no libc FFI
@@ -452,8 +452,6 @@ pub(crate) fn run() -> ExitCode {
         env!("BUILD"),
         flags.items.unwrap_or(-1),
     );
-
-    audio_init();
 
     let mut timer_frame = Timer::default();
     let mut timer_flash = Timer::default();

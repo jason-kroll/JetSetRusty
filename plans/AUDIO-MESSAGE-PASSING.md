@@ -1,7 +1,8 @@
 # PLAN: audio message passing (AUDIO-MESSAGE-PASSING)
 
-> **OPEN — roadmap step 5 of TARGET-ARCHITECTURE.md.** Written at
-> `81bdb9f`; commits land one phase at a time, listed in *Status*.
+> **COMPLETE — roadmap step 5 of TARGET-ARCHITECTURE.md.** Written at
+> `81bdb9f`, reviewed at `bfbca59`; delivered in phases A1-A3, listed
+> in *Status*.
 
 Task: make the mixer a pure struct that receives `AudioCommand`s, and
 publish the back-channel (`music_playing`, `music_clock`) through atomics,
@@ -106,4 +107,20 @@ game side:
 
 ## Status
 
-OPEN at `deec23a` (plan commit). No phase commits yet.
+COMPLETE at `a17f852` (A2) + this docs commit. Phase commits, each gated
+(fmt/clippy/test/build, goldens byte-identical) and reviewer-checked:
+
+- A1 `6c3ecf9`: audio.rs — pure `Mixer` + `AudioCommand` + `apply` +
+  `MUSIC_PLAYING`/`MUSIC_CLOCK` atomics; free fns kept as wrappers.
+  reviewer-a1 ACCEPT.
+- A2 `a17f852` (+ visibility nit `8e136bd`): Game-side command queue,
+  step-boundary drains in `Game::frame`, drain-before-read back-channel,
+  all call sites converted; old free fns deleted; `audio_init` folded
+  into `Mixer::new`. reviewer-a2 ACCEPT, nit applied.
+- A3 (this commit): docs only.
+
+End state: the only `Mutex` in src/ is audio.rs's `MIXER`; the only
+atomics are `MUSIC_PLAYING`/`MUSIC_CLOCK`; game code sends audio only by queuing onto
+`Game.audio_cmds` (via `Game::send_audio`, or a `&mut audio_cmds`
+parameter in robots.rs's arrow movers) and reads the back-channel via
+the draining `Game::audio_music_playing`/`audio_music_clock`.

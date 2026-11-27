@@ -1,4 +1,4 @@
-use crate::audio::{MusicScore, Sfx, audio_music, audio_music_clock, audio_play, audio_sfx};
+use crate::audio::{AudioCommand, MusicScore, Sfx, apply_audio_cmds, music_clock, music_playing};
 use crate::levels::{LevelsFx, level_dir};
 use crate::misc::Timer;
 use crate::rng::GlibcRand;
@@ -173,6 +173,9 @@ pub(crate) struct Game {
     // `--items N` debug override for the remaining-item count at game
     // start (negative = unset).
     pub(crate) debug_item_count: i32,
+    // Audio commands queued this frame; drained into the mixer at dispatch
+    // step boundaries (and before back-channel reads) by drain_audio.
+    pub(crate) audio_cmds: Vec<AudioCommand>,
 }
 
 impl Game {
@@ -221,7 +224,30 @@ impl Game {
             quit_requested: false,
             version,
             debug_item_count,
+            audio_cmds: Vec::new(),
         }
+    }
+
+    /// Queue an audio command; applied at the next drain point.
+    pub(crate) fn send_audio(&mut self, cmd: AudioCommand) {
+        self.audio_cmds.push(cmd);
+    }
+
+    /// Apply all queued audio commands to the mixer (one lock for the batch).
+    pub(crate) fn drain_audio(&mut self) {
+        apply_audio_cmds(&mut self.audio_cmds);
+    }
+
+    /// Back-channel reads drain pending commands first, so they see every
+    /// command sent so far (the same values the old synchronous calls saw).
+    pub(crate) fn audio_music_playing(&mut self) -> bool {
+        self.drain_audio();
+        music_playing()
+    }
+
+    pub(crate) fn audio_music_clock(&mut self) -> i32 {
+        self.drain_audio();
+        music_clock()
     }
 
     /// In-game quit request (Escape on title/codes, second wrong code):
@@ -344,10 +370,10 @@ impl Game {
             } else {
                 self.dispatch.set_screen(Screen::Game(GamePhase::Pause));
             }
-            audio_play(false);
+            self.send_audio(AudioCommand::Play(false));
         } else {
             self.dispatch.set_screen(Screen::Game(GamePhase::Play));
-            audio_play(self.music);
+            self.send_audio(AudioCommand::Play(self.music));
 
             self.inactivity_timer = 0;
             // Original: `if (cheatEnabled == 0)`. Redraw the status band on unpause
@@ -374,7 +400,7 @@ impl Game {
             Key::Mute => {
                 let new_music = !self.music;
                 self.music = new_music;
-                audio_play(new_music);
+                self.send_audio(AudioCommand::Play(new_music));
             }
             Key::Escape => self
                 .dispatch
@@ -500,7 +526,7 @@ impl Game {
 
         // audio_music(MUS_GAME, gameMusic)
         let music = self.music;
-        audio_music(MusicScore::Game, music);
+        self.send_audio(AudioCommand::Music(MusicScore::Game, music));
     }
 
     pub(crate) fn game_cheat_enabled(&mut self) {
@@ -619,7 +645,8 @@ impl Game {
 
         // Tick level and robots.
         self.levels.ticker();
-        self.robots.ticker(&self.miner, self.clock_ticks);
+        self.robots
+            .ticker(&self.miner, self.clock_ticks, &mut self.audio_cmds);
 
         // GM_TOILET mode: return to title after timeout
         if self.mode == GameMode::Toilet {
@@ -681,7 +708,7 @@ impl Game {
         // C: audioPanX = minerWilly.x; Audio_Sfx(SFX_ITEM). pan_x is passed in
         // because the caller reads self.miner.x (borrow-wise the field is
         // borrowed for the call).
-        audio_sfx(Sfx::Item, pan_x);
+        self.send_audio(AudioCommand::Sfx(Sfx::Item, pan_x));
     }
 
     // Port of C's ClockTicker; called once per game frame from do_game_ticker.
@@ -714,15 +741,16 @@ impl Game {
     pub(crate) fn game_draw_lives(&mut self) {
         let lives = usize::try_from(self.lives).expect("lives >= 0 at draw");
 
+        // Upstream a53b948: lives animate with musicClock >> 4, as in the original.
+        let music_frame = self.audio_music_clock() >> 4;
         for (l, &ink) in LIFE_INK.iter().enumerate().take(lives) {
             let pos = LIVES + l * 16;
-            // Upstream a53b948: lives animate with musicClock >> 4, as in the original.
             miner_draw_sprite(
                 &mut self.video,
                 i32::try_from(pos).expect("lives row position fits i32"),
                 0x0,
                 ink,
-                audio_music_clock() >> 4,
+                music_frame,
             );
         }
     }
@@ -788,13 +816,17 @@ impl Game {
     pub(crate) fn frame(&mut self, timer_flash: &mut Timer, input: FrameInput) {
         self.input = input;
         crate::dispatch::run_pending(self);
+        self.drain_audio();
         while let Some(input) = self.input.next_event() {
             if input != Key::None {
                 crate::dispatch::run_responder(self, input);
             }
         }
+        self.drain_audio();
         crate::dispatch::run_ticker(self);
+        self.drain_audio();
         crate::dispatch::run_drawer(self);
+        self.drain_audio();
         // timer_flash keeps rate == 0 (25 / (TICKRATE * 8) = 25/480), so
         // timer_update returns only 0 or 1 and `!= 0` is the exact bool flip.
         self.flash ^= timer_update(timer_flash) != 0;

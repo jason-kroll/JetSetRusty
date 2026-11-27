@@ -1,7 +1,7 @@
 use crate::common::TICKRATE;
 use crate::misc::{Timer, timer_set, timer_update};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 // from misc.h
 pub(crate) const SAMPLERATE: i32 = 22050;
@@ -39,8 +39,8 @@ impl EventKind {
     }
 }
 
-pub(crate) const MUS_STOP: i16 = 0;
-pub(crate) const MUS_PLAY: i16 = 1;
+const MUS_STOP: i16 = 0;
+const MUS_PLAY: i16 = 1;
 
 // Matches audio.h MUS_* enum order; also indexes MUSIC_SCORE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,14 +260,7 @@ static MUSIC_PLAYING: AtomicBool = AtomicBool::new(false); // MUS_STOP
 // music_reset (apply) and render_frame (the per-tick increment).
 static MUSIC_CLOCK: AtomicI32 = AtomicI32::new(0);
 
-pub(crate) fn audio_music_playing() -> bool {
-    MUSIC_PLAYING.load(Ordering::Relaxed)
-}
-
 // Upstream a53b948 animates the lives icons with musicClock >> 4.
-pub(crate) fn audio_music_clock() -> i32 {
-    MUSIC_CLOCK.load(Ordering::Relaxed)
-}
 
 struct Mixer {
     channels: [Channel; NCHANNELS],
@@ -289,10 +282,10 @@ struct Mixer {
     timer_music: Timer,
 }
 
-static MIXER: Mutex<Mixer> = Mutex::new(Mixer::new());
+static MIXER: LazyLock<Mutex<Mixer>> = LazyLock::new(|| Mutex::new(Mixer::new()));
 
 impl Mixer {
-    const fn new() -> Self {
+    fn new() -> Self {
         const fn channel(volume: i32) -> Channel {
             Channel {
                 left: [volume, -volume, 0],
@@ -313,7 +306,7 @@ impl Mixer {
                 play: None,
             }
         }
-        Mixer {
+        let mut this = Mixer {
             channels: [
                 channel(0),
                 channel(0),
@@ -349,7 +342,10 @@ impl Mixer {
                 remainder: 0,
                 divisor: 0,
             },
-        }
+        };
+        // the old audio_init: SFX clock ticks once per game tick
+        timer_set(&mut this.timer_sfx, SAMPLERATE, TICKRATE);
+        this
     }
 }
 
@@ -530,18 +526,25 @@ impl Mixer {
 
 // ---- public API -------------------------------------------------------------
 
-pub(crate) fn audio_reduce_music_speed() {
-    MIXER
-        .lock()
-        .expect("MIXER lock poisoned")
-        .apply(AudioCommand::ReduceMusicSpeed);
+/// Apply queued commands to the mixer, one lock for the whole batch.
+pub(crate) fn apply_audio_cmds(cmds: &mut Vec<AudioCommand>) {
+    if cmds.is_empty() {
+        return;
+    }
+    let mut s = MIXER.lock().expect("MIXER lock poisoned");
+    for cmd in cmds.drain(..) {
+        s.apply(cmd);
+    }
 }
 
-pub(crate) fn audio_willy_sfx(note: i32, length: i32, pan: i32) {
-    MIXER
-        .lock()
-        .expect("MIXER lock poisoned")
-        .apply(AudioCommand::WillySfx { note, length, pan });
+/// Back-channel reads (game code drains pending commands first, via
+/// Game::drain_audio, so these see every command sent so far).
+pub(crate) fn music_playing() -> bool {
+    MUSIC_PLAYING.load(Ordering::Relaxed)
+}
+
+pub(crate) fn music_clock() -> i32 {
+    MUSIC_CLOCK.load(Ordering::Relaxed)
 }
 
 // Starts an SFX in the given slot: resets the pitch-row cursor, applies
@@ -559,15 +562,6 @@ fn begin_sfx(
     let ch = s.sfx[slot].channel;
     setup(&mut s.channels[ch]);
     s.sfx[slot].play = Some(SfxHandler::Play);
-}
-
-/// Start a sound effect. `pan` is the stereo position (0 = left .. 256 =
-/// right; Willy's x for his sounds); Sfx::Gameover ignores it.
-pub(crate) fn audio_sfx(sfx: Sfx, pan: i32) {
-    MIXER
-        .lock()
-        .expect("MIXER lock poisoned")
-        .apply(AudioCommand::Sfx(sfx, pan));
 }
 
 /// Fill an interleaved stereo output buffer, taking the mixer lock once for
@@ -591,7 +585,7 @@ impl Mixer {
         if self.samples_music == 0 {
             self.samples_music = timer_update(&mut self.timer_music);
 
-            if audio_music_playing() {
+            if music_playing() {
                 if self.music_delta == self.music_clock {
                     // Process all events due this tick (time==0 events chain immediately).
                     loop {
@@ -688,24 +682,6 @@ impl Mixer {
         self.samples_music -= 1;
         self.samples_sfx -= 1;
     }
-}
-
-pub(crate) fn audio_play(playing: bool) {
-    MUSIC_PLAYING.store(playing, Ordering::Relaxed);
-    let mut s = MIXER.lock().expect("MIXER lock poisoned");
-    s.music_channels = if playing { NCHANNELS } else { NSFX };
-}
-
-pub(crate) fn audio_music(music: MusicScore, playing: bool) {
-    MIXER
-        .lock()
-        .expect("MIXER lock poisoned")
-        .apply(AudioCommand::Music(music, playing));
-}
-
-pub(crate) fn audio_init() {
-    let mut s = MIXER.lock().expect("MIXER lock poisoned");
-    timer_set(&mut s.timer_sfx, SAMPLERATE, TICKRATE);
 }
 
 #[cfg(test)]

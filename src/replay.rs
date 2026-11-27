@@ -34,7 +34,7 @@
 // a-z, 0-9, left, right, space, enter, lshift, rshift, escape, tab, pause,
 // lalt, ralt.
 
-use crate::audio::{SAMPLERATE, audio_init, audio_output};
+use crate::audio::{SAMPLERATE, audio_output};
 use crate::common::{HEIGHT, Key, TICKRATE, WIDTH};
 use crate::dispatch::{GamePhase, Screen};
 use crate::game::{Game, GameMode};
@@ -255,7 +255,6 @@ pub(crate) fn main(args: &[String]) -> ExitCode {
         script: &script,
         frame: 0,
     };
-    audio_init();
     let mut timer_flash = Timer::default();
     // rate == 0 here (25/480): timer_update yields only 0/1, the exact bool
     // that Game::frame's flash xor expects (same invariant as

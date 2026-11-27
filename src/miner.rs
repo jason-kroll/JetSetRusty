@@ -12,7 +12,7 @@
 // miner for the respawn snapshot. die.rs and cheat.rs read miner state
 // through game as well.
 
-use crate::audio::audio_willy_sfx;
+use crate::audio::AudioCommand;
 use crate::common::Key;
 use crate::dispatch::{DiePhase, Pending, Screen};
 use crate::game::{Direction, Facing, Game, GameMode, Miner, NIGHTMAREROOM};
@@ -480,7 +480,11 @@ impl Game {
                     length,
                     apex,
                 } => {
-                    audio_willy_sfx(pitch, length, self.miner.x);
+                    self.send_audio(AudioCommand::WillySfx {
+                        note: pitch,
+                        length,
+                        pan: self.miner.x,
+                    });
 
                     self.miner.y = y;
                     self.miner.tile = tile;
@@ -541,7 +545,11 @@ impl Game {
 
         let step = fall_step(self.miner.air, self.miner.y);
         self.miner.air = step.air;
-        audio_willy_sfx(step.pitch, 4, self.miner.x);
+        self.send_audio(AudioCommand::WillySfx {
+            note: step.pitch,
+            length: 4,
+            pan: self.miner.x,
+        });
         self.miner.y = step.y;
         self.miner.align = step.align;
         self.miner.tile += step.tile_add;

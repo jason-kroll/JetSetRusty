@@ -1,4 +1,4 @@
-use crate::audio::{Sfx, audio_play, audio_sfx};
+use crate::audio::{AudioCommand, Sfx};
 use crate::common::WIDTH;
 use crate::dispatch::{GameOverPhase, Pending, Screen, TitlePhase};
 use crate::game::Game;
@@ -106,9 +106,9 @@ impl Game {
             .draw_sprite(112 * WIDTH + 15 * 8, &PLINTH_SPRITE, 0x0, 0x2);
         self.gameover_fx.boot_ticks = 0;
 
-        audio_play(false);
+        self.send_audio(AudioCommand::Play(false));
         // Gameover is hard-panned stereo and ignores the pan argument.
-        audio_sfx(Sfx::Gameover, 0);
+        self.send_audio(AudioCommand::Sfx(Sfx::Gameover, 0));
 
         self.dispatch
             .set_screen(Screen::GameOver(GameOverPhase::Run));
