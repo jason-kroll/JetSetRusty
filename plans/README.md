@@ -11,7 +11,11 @@ Read it first when judging whether a proposed change is worth making.
 
 ## Open
 
-None. New work (for example deeper per-room golden coverage beyond the
+| Document | State |
+|---|---|
+| [AUDIO-MESSAGE-PASSING.md](AUDIO-MESSAGE-PASSING.md) | **Open** (roadmap step 5, written at `81bdb9f`): pure `Mixer` + `AudioCommand` queue on `Game`, back-channel via atomics, drains at dispatch step boundaries. Phases A1-A3 plus docs. |
+
+New work (for example deeper per-room golden coverage beyond the
 left-edge sweeps) needs a new plan document, not the reopening of a
 COMPLETE one.
 
