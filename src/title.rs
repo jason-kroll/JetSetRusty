@@ -3,7 +3,7 @@ use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{GamePhase, Pending, Screen, TitlePhase};
 use crate::game::{Game, GameMode, game_draw_status, game_game_reset};
 use crate::game_main::{do_quit, system_is_joy_fire};
-use crate::levels::{level_item_count, level_restore_items};
+use crate::levels::level_item_count;
 use crate::robots::RobotsState;
 use crate::video::tile_2_pixel;
 use std::sync::atomic::Ordering;
@@ -62,7 +62,7 @@ pub(crate) fn game_start(game: &mut Game) {
     } else {
         game.item_count = level_item_count();
     }
-    level_restore_items(&mut game.levels);
+    game.levels.restore_items();
 
     game.miner_init();
 

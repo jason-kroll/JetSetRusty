@@ -21,9 +21,7 @@ use crate::game::{
 use crate::game_main::{
     system_is_joy_fire, system_is_joy_left, system_is_joy_right, system_is_key,
 };
-use crate::levels::{
-    LevelsFx, TileType, level_erase_item, level_get_tile_ramp, level_get_tile_type,
-};
+use crate::levels::{LevelsFx, TileType};
 use crate::misc::{Timer, timer_set, timer_update};
 use crate::video::Video;
 
@@ -205,7 +203,7 @@ fn is_solid(levels: &LevelsFx, tile: i32, miner: &mut Miner) -> bool {
     // Copy the fields the lookup needs: the closure and the &mut miner must
     // not borrow the same place.
     let (air, jump) = (miner.air, miner.jump);
-    match solid_check(tile, &|t| level_get_tile_type(levels, t, air, jump), miner) {
+    match solid_check(tile, &|t| levels.tile_type(t, air, jump), miner) {
         SolidOutcome::Solid => true,
         SolidOutcome::Clear => false,
         SolidOutcome::Land => {
@@ -344,11 +342,10 @@ impl Game {
             }
 
             if self.miner.air == 0 {
-                if level_get_tile_ramp(&self.levels, self.miner.tile + 64) == TileType::RampL {
+                if self.levels.tile_ramp(self.miner.tile + 64) == TileType::RampL {
                     y = 8;
                     offset = 32;
-                } else if level_get_tile_ramp(&self.levels, self.miner.tile + 34) == TileType::RampR
-                {
+                } else if self.levels.tile_ramp(self.miner.tile + 34) == TileType::RampR {
                     y = -8;
                     offset = -32;
                 }
@@ -373,11 +370,10 @@ impl Game {
             }
 
             if self.miner.air == 0 {
-                if level_get_tile_ramp(&self.levels, self.miner.tile + 31) == TileType::RampL {
+                if self.levels.tile_ramp(self.miner.tile + 31) == TileType::RampL {
                     y = -8;
                     offset = -32;
-                } else if level_get_tile_ramp(&self.levels, self.miner.tile + 65) == TileType::RampR
-                {
+                } else if self.levels.tile_ramp(self.miner.tile + 65) == TileType::RampR {
                     y = 8;
                     offset = 32;
                 }
@@ -464,7 +460,7 @@ impl Game {
                 usize::try_from(jump).expect("jump row >= 0"),
                 self.miner.y,
                 self.miner.tile,
-                &|t| level_get_tile_type(&self.levels, t, air, jump),
+                &|t| self.levels.tile_type(t, air, jump),
             ) {
                 JumpOutcome::Above => {
                     game_change_level(self, Direction::Above);
@@ -510,7 +506,7 @@ impl Game {
         if self.miner.align == 4 {
             let (air, jump) = (self.miner.air, self.miner.jump);
             match ground_check(self.miner.tile, air, &|t| {
-                level_get_tile_type(&self.levels, t, air, jump)
+                self.levels.tile_type(t, air, jump)
             }) {
                 GroundOutcome::Below => {
                     game_change_level(self, Direction::Below);
@@ -572,10 +568,10 @@ impl Game {
         let mut align = self.miner.align;
 
         if self.miner.air == 0 {
-            if level_get_tile_ramp(&self.levels, self.miner.tile + 64) == TileType::RampL {
+            if self.levels.tile_ramp(self.miner.tile + 64) == TileType::RampL {
                 offset = self.miner.frame << 1;
                 align = yalign(offset);
-            } else if level_get_tile_ramp(&self.levels, self.miner.tile + 65) == TileType::RampR {
+            } else if self.levels.tile_ramp(self.miner.tile + 65) == TileType::RampR {
                 offset = 6 - (self.miner.frame << 1);
                 align = yalign(offset);
             }
@@ -599,7 +595,7 @@ impl Game {
         let mut tile = self.miner.tile;
         let mut adj = 1;
         for _ in 0..align {
-            if level_get_tile_type(&self.levels, tile, air, jump) == TileType::Harm {
+            if self.levels.tile_type(tile, air, jump) == TileType::Harm {
                 self.dispatch
                     .queue_pending(Pending::Enter(Screen::Die(DiePhase::Init)));
                 return;
@@ -611,8 +607,8 @@ impl Game {
         let mut tile = self.miner.tile;
         let mut adj = 1;
         for _ in 0..align {
-            if level_get_tile_type(&self.levels, tile, air, jump) == TileType::Item {
-                level_erase_item(&mut self.levels, self.level, tile);
+            if self.levels.tile_type(tile, air, jump) == TileType::Item {
+                self.levels.erase_item(self.level, tile);
                 game_got_item(self, self.miner.x);
             }
             tile += adj;

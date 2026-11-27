@@ -1,5 +1,5 @@
 use crate::audio::{MusicScore, Sfx, audio_music, audio_music_clock, audio_play, audio_sfx};
-use crate::levels::{LevelsFx, level_dir, level_drawer, level_set_border, level_ticker};
+use crate::levels::{LevelsFx, level_dir};
 use crate::misc::Timer;
 use crate::rng::GlibcRand;
 use crate::video::Video;
@@ -11,7 +11,7 @@ use crate::codes::CodesState;
 use crate::dispatch::{Dispatch, GameOverPhase, GamePhase, Pending, Screen, TitlePhase};
 use crate::game_main::TICKRATE;
 use crate::gameover::GameOverFx;
-use crate::levels::level_init;
+
 use crate::loader::LoaderFx;
 use crate::miner::{MinerFx, miner_draw_sprite};
 use crate::misc::{timer_set, timer_update};
@@ -268,7 +268,7 @@ const LEVEL_BORDER: [i32; 60] = [
 // Runs exactly once as the Game(Init) phase's ticker: it sets up the room,
 // then moves the phase to Play (or PausedDrawOnce when paused).
 pub(crate) fn game_init_room(game: &mut Game) {
-    level_init(game);
+    game.levels.init(&mut game.video, game.level);
     game.robots.init(game.level, game.mode == GameMode::Maria);
     game.rope.init(game.level);
 
@@ -373,7 +373,7 @@ pub(crate) fn do_game_drawer(game: &mut Game) {
     // Matches the C original's DoGameDrawer order: level and robots (including
     // the flushing toilet) are drawn in GM_TOILET mode; only miner/rope/clock
     // are skipped, so Willy visibly disappears into the toilet during the flush.
-    level_drawer(game);
+    game.levels.drawer(&mut game.video, game.flash);
     game.robots.drawer(&mut game.video);
 
     if game.music {
@@ -445,7 +445,7 @@ pub(crate) fn do_pause_ticker(game: &mut Game) {
 
 pub(crate) fn do_pause_drawer(game: &mut Game) {
     if game.pause_anim == PAUSE_ANIM_WRAP {
-        level_set_border(game);
+        game.levels.set_border(&mut game.video);
         game.video.cycle_colours();
     }
 }
@@ -595,7 +595,7 @@ pub(crate) fn do_game_ticker(game: &mut Game) {
     }
 
     // Tick level and robots.
-    level_ticker(&mut game.levels);
+    game.levels.ticker();
     game.robots.ticker(&game.miner, game.clock_ticks);
 
     // GM_TOILET mode: return to title after timeout

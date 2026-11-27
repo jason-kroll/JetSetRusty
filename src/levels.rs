@@ -1,5 +1,5 @@
 use crate::common::WIDTH;
-use crate::game::{Direction, Game};
+use crate::game::Direction;
 use crate::video::{Video, video_text_width};
 
 const LEVEL_W: usize = 32;
@@ -4954,179 +4954,112 @@ impl LevelsFx {
     }
 }
 
-static GFX_SPACE: [u8; 8] = [0u8; 8];
-
-#[derive(Clone, Copy)]
-pub(crate) enum DrawMode {
-    Tile,
-    Item,
-    Flash,
-}
-
-struct Tile {
-    pub(crate) tile_type: TileType,
-    pub(crate) gfx: [u8; 8],
-    pub(crate) paper: [u8; 3],
-    pub(crate) ink: [u8; 3],
-    pub(crate) draw_mode: DrawMode,
-}
-
-pub(crate) fn level_set_border(game: &mut Game) {
-    let ink0 = game.levels.tile[0].ink[0];
-    game.video.set_border(ink0);
-    game.levels.tile[0].ink[0] = (ink0 + 3) & 0xf;
-}
-
-pub(crate) fn level_dir(level: i32, dir: Direction) -> i32 {
-    LEVEL_DATA[usize::try_from(level).expect("level 0..59")].map[dir as usize]
-}
-
-pub(crate) fn level_item_count() -> i32 {
-    let total: usize = LEVEL_DATA.iter().map(|l| l.item_count).sum();
-    i32::try_from(total).expect("total item count fits i32")
-}
-
-fn restore_items(levels: &mut LevelsFx) {
-    let active = &mut levels.active;
-    *active = LEVEL_DATA;
-    for level in active.iter_mut() {
-        for &item in level.item.iter().take(level.item_count) {
-            let item_pos = usize::try_from(item).expect("item pos >= 0");
-            level.data[item_pos] = 1;
-        }
+impl LevelsFx {
+    // C: Level_SetBorder
+    pub(crate) fn set_border(&mut self, video: &mut Video) {
+        let ink0 = self.tile[0].ink[0];
+        video.set_border(ink0);
+        self.tile[0].ink[0] = (ink0 + 3) & 0xf;
     }
-}
 
-pub(crate) fn level_restore_items(levels: &mut LevelsFx) {
-    restore_items(levels);
-}
-
-fn do_tile(video: &mut Video, cell: usize, tile: &Tile) {
-    video.draw_tile(
-        i32::try_from(cell).expect("tile cell < 512"),
-        tile.gfx,
-        tile.paper[2],
-        tile.ink[2],
-    );
-}
-
-fn do_item(tile: &mut Tile) {
-    tile.ink[2] = ((tile.ink[2] - 2) & 3) + 3;
-}
-
-fn do_flash(tile: &mut Tile, flash: bool) {
-    tile.paper[2] = tile.paper[usize::from(flash)];
-    tile.ink[2] = tile.ink[usize::from(flash)];
-}
-
-pub(crate) fn level_erase_item(levels: &mut LevelsFx, level: i32, tile: i32) {
-    let tile = usize::try_from(tile).expect("item tile is non-negative");
-    let level = usize::try_from(level).expect("level 0..59");
-    levels.active[level].data[tile] = 0;
-    let attr = levels.active[level].info[0].attr;
-    let t = &mut levels.tile[tile];
-    t.tile_type = TileType::Space;
-    t.gfx = GFX_SPACE;
-    t.paper[0] = u8::try_from(attr >> 4).expect("attr high nibble fits u8");
-    t.ink[0] = (attr & 15) as u8;
-    t.draw_mode = DrawMode::Tile;
-}
-
-// Pure mapping cores of level_get_tile_type / level_get_tile_ramp.
-pub(crate) fn tile_type_for(raw: TileType, air: i32, jump: i32) -> TileType {
-    match raw {
-        TileType::RampLC => TileType::ConveyR,
-        TileType::RampRC => TileType::ConveyL,
-        TileType::SolidFloor => {
-            if air == 1 && jump == 0 {
-                TileType::Solid
-            } else {
-                TileType::Floor
-            }
-        }
-        t => t,
-    }
-}
-
-pub(crate) fn tile_type_ramp_for(raw: TileType) -> TileType {
-    match raw {
-        TileType::RampLC => TileType::RampL,
-        TileType::RampRC => TileType::RampR,
-        t => t,
-    }
-}
-
-// Tile-domain boundary: game logic works in i32 because tiles can be
-// transiently negative mid-jump (ceiling probes). Out-of-domain reads are
-// Space by stated design — the same result the old `as usize` wrap produced
-// by landing on the >= LEVEL_TILES guard — and the single checked
-// conversion happens here, after the guard.
-pub(crate) fn level_get_tile_ramp(levels: &LevelsFx, tile: i32) -> TileType {
-    if tile < 0 || tile >= i32::try_from(LEVEL_TILES).expect("LEVEL_TILES = 512 fits i32") {
-        return TileType::Space;
-    }
-    let tile = usize::try_from(tile).expect("guarded to 0..512");
-    tile_type_ramp_for(levels.tile[tile].tile_type)
-}
-
-pub(crate) fn level_get_tile_type(levels: &LevelsFx, tile: i32, air: i32, jump: i32) -> TileType {
-    if tile < 0 || tile >= i32::try_from(LEVEL_TILES).expect("LEVEL_TILES = 512 fits i32") {
-        return TileType::Space;
-    }
-    let tile = usize::try_from(tile).expect("guarded to 0..512");
-    let raw = levels.tile[tile].tile_type;
-    tile_type_for(raw, air, jump)
-}
-
-pub(crate) fn level_ticker(levels: &mut LevelsFx) {
-    let (left_offset, right_offset) = (levels.convey_rotate[0], levels.convey_rotate[1]);
-    for t in levels.tile.iter_mut() {
-        match t.tile_type {
-            TileType::ConveyL | TileType::RampLC => {
-                t.gfx[left_offset] = t.gfx[left_offset].rotate_right(2);
-            }
-            TileType::ConveyR | TileType::RampRC => {
-                // Reads gfx[left_offset] but writes gfx[right_offset] -
-                // faithful to the C original's LevelTicker; the goldens pin
-                // this. Do not symmetrise.
-                t.gfx[right_offset] = t.gfx[left_offset].rotate_left(2);
-            }
-            _ => {}
-        }
-    }
-}
-
-// game.c
-pub(crate) fn level_drawer(game: &mut Game) {
-    let flash = game.flash;
-    for (cell, t) in game.levels.tile.iter_mut().enumerate() {
-        match t.draw_mode {
-            DrawMode::Tile => do_tile(&mut game.video, cell, t),
-            DrawMode::Item => {
-                do_item(t);
-                do_tile(&mut game.video, cell, t);
-            }
-            DrawMode::Flash => {
-                do_flash(t, flash);
-                do_tile(&mut game.video, cell, t);
+    // C: Level_RestoreItems
+    pub(crate) fn restore_items(&mut self) {
+        let active = &mut self.active;
+        *active = LEVEL_DATA;
+        for level in active.iter_mut() {
+            for &item in level.item.iter().take(level.item_count) {
+                let item_pos = usize::try_from(item).expect("item pos >= 0");
+                level.data[item_pos] = 1;
             }
         }
     }
-}
 
-// c"" literals forbid the interior nul bytes these control strings carry
-pub(crate) fn level_init(game: &mut Game) {
-    let level_idx = usize::try_from(game.level).expect("level 0..59");
+    // C: Level_EraseItem
+    pub(crate) fn erase_item(&mut self, level: i32, tile: i32) {
+        let tile = usize::try_from(tile).expect("item tile is non-negative");
+        let level = usize::try_from(level).expect("level 0..59");
+        self.active[level].data[tile] = 0;
+        let attr = self.active[level].info[0].attr;
+        let t = &mut self.tile[tile];
+        t.tile_type = TileType::Space;
+        t.gfx = GFX_SPACE;
+        t.paper[0] = u8::try_from(attr >> 4).expect("attr high nibble fits u8");
+        t.ink[0] = (attr & 15) as u8;
+        t.draw_mode = DrawMode::Tile;
+    }
 
-    {
-        // Bind the fields directly: they are disjoint fields of plain
-        // structs, so the borrow checker sees that already.
-        let Game { levels, video, .. } = game;
+    // Tile-domain boundary: game logic works in i32 because tiles can be
+    // transiently negative mid-jump (ceiling probes). Out-of-domain reads
+    // are Space by stated design - the same result the old `as usize` wrap
+    // produced by landing on the >= LEVEL_TILES guard - and the single
+    // checked conversion happens here, after the guard.
+    // C: Level_GetTileRamp
+    pub(crate) fn tile_ramp(&self, tile: i32) -> TileType {
+        if tile < 0 || tile >= i32::try_from(LEVEL_TILES).expect("LEVEL_TILES = 512 fits i32") {
+            return TileType::Space;
+        }
+        let tile = usize::try_from(tile).expect("guarded to 0..512");
+        tile_type_ramp_for(self.tile[tile].tile_type)
+    }
+
+    // C: Level_GetTileType
+    pub(crate) fn tile_type(&self, tile: i32, air: i32, jump: i32) -> TileType {
+        if tile < 0 || tile >= i32::try_from(LEVEL_TILES).expect("LEVEL_TILES = 512 fits i32") {
+            return TileType::Space;
+        }
+        let tile = usize::try_from(tile).expect("guarded to 0..512");
+        let raw = self.tile[tile].tile_type;
+        tile_type_for(raw, air, jump)
+    }
+
+    // C: LevelTicker
+    pub(crate) fn ticker(&mut self) {
+        let (left_offset, right_offset) = (self.convey_rotate[0], self.convey_rotate[1]);
+        for t in self.tile.iter_mut() {
+            match t.tile_type {
+                TileType::ConveyL | TileType::RampLC => {
+                    t.gfx[left_offset] = t.gfx[left_offset].rotate_right(2);
+                }
+                TileType::ConveyR | TileType::RampRC => {
+                    // Reads gfx[left_offset] but writes gfx[right_offset] -
+                    // faithful to the C original's LevelTicker; the goldens pin
+                    // this. Do not symmetrise.
+                    t.gfx[right_offset] = t.gfx[left_offset].rotate_left(2);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // C: Level_Drawer
+    pub(crate) fn drawer(&mut self, video: &mut Video, flash: bool) {
+        for (cell, t) in self.tile.iter_mut().enumerate() {
+            match t.draw_mode {
+                DrawMode::Tile => do_tile(video, cell, t),
+                DrawMode::Item => {
+                    do_item(t);
+                    do_tile(video, cell, t);
+                }
+                DrawMode::Flash => {
+                    do_flash(t, flash);
+                    do_tile(video, cell, t);
+                }
+            }
+        }
+    }
+
+    // C: Level_Init. c"" literals forbid the interior nul bytes these
+    // control strings carry.
+    pub(crate) fn init(&mut self, video: &mut Video, level: i32) {
+        let level_idx = usize::try_from(level).expect("level 0..59");
+
+        // Bind the fields directly: they are disjoint fields of a plain
+        // struct, so the borrow checker sees that already.
         let LevelsFx {
             active,
             tile,
             convey_rotate,
-        } = &mut **levels;
+        } = self;
         let level = &active[level_idx];
 
         let mut item: u8 = 0;
@@ -5166,7 +5099,7 @@ pub(crate) fn level_init(game: &mut Game) {
         video.pixel_fill(129 * WIDTH, 8 * WIDTH);
 
         // Set paper=0, ink=6. The interior nul is the \x01 control code's argument,
-        // not a terminator; video_write skips control+argument pairs (as does the C original).
+        // not a terminator; video write skips control+argument pairs (as does the C original).
         video.write(0, b"\x01\x00\x02\x06\x00");
 
         let title = std::ffi::CString::new(level.title).expect("level title has no interior NUL");
@@ -5178,6 +5111,79 @@ pub(crate) fn level_init(game: &mut Game) {
     }
 }
 
+static GFX_SPACE: [u8; 8] = [0u8; 8];
+
+#[derive(Clone, Copy)]
+pub(crate) enum DrawMode {
+    Tile,
+    Item,
+    Flash,
+}
+
+struct Tile {
+    pub(crate) tile_type: TileType,
+    pub(crate) gfx: [u8; 8],
+    pub(crate) paper: [u8; 3],
+    pub(crate) ink: [u8; 3],
+    pub(crate) draw_mode: DrawMode,
+}
+
+pub(crate) fn level_dir(level: i32, dir: Direction) -> i32 {
+    LEVEL_DATA[usize::try_from(level).expect("level 0..59")].map[dir as usize]
+}
+
+pub(crate) fn level_item_count() -> i32 {
+    let total: usize = LEVEL_DATA.iter().map(|l| l.item_count).sum();
+    i32::try_from(total).expect("total item count fits i32")
+}
+
+fn do_tile(video: &mut Video, cell: usize, tile: &Tile) {
+    video.draw_tile(
+        i32::try_from(cell).expect("tile cell < 512"),
+        tile.gfx,
+        tile.paper[2],
+        tile.ink[2],
+    );
+}
+
+fn do_item(tile: &mut Tile) {
+    tile.ink[2] = ((tile.ink[2] - 2) & 3) + 3;
+}
+
+fn do_flash(tile: &mut Tile, flash: bool) {
+    tile.paper[2] = tile.paper[usize::from(flash)];
+    tile.ink[2] = tile.ink[usize::from(flash)];
+}
+
+// Pure mapping cores of level_get_tile_type / level_get_tile_ramp.
+pub(crate) fn tile_type_for(raw: TileType, air: i32, jump: i32) -> TileType {
+    match raw {
+        TileType::RampLC => TileType::ConveyR,
+        TileType::RampRC => TileType::ConveyL,
+        TileType::SolidFloor => {
+            if air == 1 && jump == 0 {
+                TileType::Solid
+            } else {
+                TileType::Floor
+            }
+        }
+        t => t,
+    }
+}
+
+pub(crate) fn tile_type_ramp_for(raw: TileType) -> TileType {
+    match raw {
+        TileType::RampLC => TileType::RampL,
+        TileType::RampRC => TileType::RampR,
+        t => t,
+    }
+}
+
+// Tile-domain boundary: game logic works in i32 because tiles can be
+// transiently negative mid-jump (ceiling probes). Out-of-domain reads are
+// Space by stated design — the same result the old `as usize` wrap produced
+// by landing on the >= LEVEL_TILES guard — and the single checked
+// conversion happens here, after the guard.
 #[cfg(test)]
 mod tests {
     use super::*;
