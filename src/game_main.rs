@@ -4,80 +4,24 @@ use crate::misc::{
     Timer, Viewport, colour_rgb, timer_set, timer_update, video_viewport, windowed_size,
 };
 use crate::platform::{
-    FrameInput, Joy, JoyEvent, SDL_SCANCODES, keycode_i32, map_joy_event, map_keycode,
+    FrameInput, Joy, JoyEvent, Platform, SDL_SCANCODES, keycode_i32, map_joy_event, map_keycode,
 };
 use crate::video::Video;
-use sdl3::EventPump;
-use sdl3::JoystickSubsystem;
-use sdl3::audio::{AudioCallback, AudioFormat, AudioSpec, AudioStream};
+use sdl3::audio::{AudioCallback, AudioFormat, AudioSpec, AudioStream, AudioStreamWithCallback};
 use sdl3::event::Event as SdlEvent;
 use sdl3::joystick::{Joystick, JoystickId};
 use sdl3::keyboard::{Keycode, Scancode};
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::rect::Rect;
-use sdl3::render::{BlendMode, ScaleMode, Texture};
-use std::cell::{Cell, RefCell};
+use sdl3::render::{BlendMode, ScaleMode, Texture, WindowCanvas};
+use sdl3::{AudioSubsystem, EventPump, JoystickSubsystem, Sdl, VideoSubsystem};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use crate::audio::{SAMPLERATE, audio_init, audio_output};
 
 // libc rand/srand are vendored in safe Rust in src/rng.rs (glibc's TYPE_3
 // generator, pinned to libc's exact sequence by tests there), so no libc FFI
 // remains in the crate.
-
-// ---- Dispatcher state -------------------------------------------------------
-// What remains here is platform state (event pump, joystick): main-thread
-// only (the SDL audio callback never touches it), so thread-local cells are
-// sound and need no unsafe. The framebuffer lives on Game as game.video;
-// present_frame reads it from there.
-// ---- Module-private state ---------------------------------------------------
-
-// The event pump is owned by run() but stored here so poll_frame_input can
-// reach it. Main thread only.
-thread_local! {
-    static EVENT_PUMP:  RefCell<Option<EventPump>>               = const { RefCell::new(None) };
-    // Set from joystick events in live play; stays all-false in replay mode,
-    // where the SDL event loop never runs, so replays are unaffected.
-    static JOY_STATE: Cell<Joy> = const { Cell::new(Joy::new()) };
-    static JOYSTICK: RefCell<Option<Joystick>> = const { RefCell::new(None) };
-    static JOY_SUBSYSTEM: RefCell<Option<JoystickSubsystem>> = const { RefCell::new(None) };
-}
-
-// Cleared by an SDL quit event; the main loop also exits on the game's own
-// quit_requested flag.
-static GAME_RUNNING: AtomicBool = AtomicBool::new(true);
-// ---- Exported helpers -------------------------------------------------------
-
-fn do_quit() {
-    // As in the C original: the main loop exits on this atomic. The old
-    // slot-clearing writes are gone — the dispatcher has no slots to clear.
-    GAME_RUNNING.store(false, Relaxed);
-}
-
-// Update the joystick state and return the one-shot input the event makes
-// (Key::Else for a button press, Key::None otherwise).
-fn apply_joy_event(joy: &mut Joy, ev: JoyEvent) -> Key {
-    let (state, input) = map_joy_event(*joy, ev);
-    *joy = state;
-    input
-}
-
-// Open a joystick if none is open yet (startup + hotplug), as upstream's
-// SDL_JoystickOpen(0) plus event-driven open.
-fn open_joystick(id: JoystickId) {
-    let already_open = JOYSTICK.with(|j| j.borrow().is_some());
-    if already_open {
-        return;
-    }
-    JOY_SUBSYSTEM.with(|sub| {
-        if let Some(sub) = sub.borrow().as_ref()
-            && let Ok(j) = sub.open(id)
-        {
-            JOYSTICK.with(|jh| *jh.borrow_mut() = Some(j));
-        }
-    });
-}
 
 // ---- Private SDL helpers ----------------------------------------------------
 
@@ -129,19 +73,155 @@ fn present_frame(video: &Video, texture: &mut Texture) {
         .expect("lock streaming texture");
 }
 
-// Poll and map one SDL event to a game input: Some(key) per event
-// (Key::None when it is not game input), None when the queue is empty.
-// A quit event clears GAME_RUNNING; joystick events update `joy` and yield
-// their one-shot input. Only the responders read the one-shot inputs, so
-// they are returned here and drained by Game::frame's step 2.
-fn next_sdl_input(joy: &mut Joy) -> Option<Key> {
-    EVENT_PUMP.with(|p| {
-        let mut pump = p.borrow_mut();
-        let pump = pump.as_mut()?;
-        match pump.poll_event() {
+// ---- The SDL platform -------------------------------------------------------
+
+// Everything SDL owns for live play, in one struct, so the main loop is just
+// pacer + poll_frame + Game::frame + present. Field order is drop order: the
+// textures drop before the canvas (renderer), the subsystems and the Sdl
+// handle drop last.
+struct SdlPlatform {
+    joystick: Option<Joystick>,
+    joy_subsystem: Option<JoystickSubsystem>,
+    joy: Joy,
+    event_pump: EventPump,
+    _audio_stream: AudioStreamWithCallback<SdlAudioCallback>,
+    target: Texture,
+    texture: Texture,
+    canvas: WindowCanvas,
+    multiply: i32,
+    running: bool,
+    _video: VideoSubsystem,
+    _audio: AudioSubsystem,
+    _sdl: Sdl,
+}
+
+impl SdlPlatform {
+    fn new(flags: &DevFlags) -> Self {
+        let sdl = sdl3::init().expect("SDL init");
+        sdl3::hint::set("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0");
+
+        let video = sdl.video().expect("SDL video subsystem");
+        let mode = video.displays().expect("list displays")[0]
+            .get_mode()
+            .expect("desktop display mode");
+
+        // The letterboxed viewport is recomputed every frame in present() from
+        // the window's current drawable size: the multiply is the integer upscale
+        // of the game texture into the target texture. Initialised from the
+        // desktop mode; in `--windowed` mode the first present() recomputes it
+        // from the actual window size before anything is drawn.
+        let (_, multiply) = video_viewport(mode.w, mode.h);
+
+        // SDL3 dropped SDL_WINDOW_FULLSCREEN_DESKTOP: plain fullscreen is
+        // borderless at the desktop resolution, which is what we want.
+        // `--windowed` instead opens a resizable window at an integer scale of
+        // the full 272x208 screen (game area + border); the per-frame letterbox
+        // in present() keeps the game at 4:3 inside whatever shape the window
+        // manager gives the window, with the border colour filling the bars.
+        let window = if flags.windowed {
+            let (ww, wh) = windowed_size(mode.w, mode.h);
+            video
+                .window(
+                    "Jet-Set Willy",
+                    u32::try_from(ww).expect("window width fits u32"),
+                    u32::try_from(wh).expect("window height fits u32"),
+                )
+                .position_centered()
+                .resizable()
+                .build()
+                .expect("create window")
+        } else {
+            video
+                .window("Jet-Set Willy", 0, 0)
+                .position_centered()
+                .fullscreen()
+                .build()
+                .expect("create window")
+        };
+        // SDL3 dropped the renderer flags: create_renderer picks an accelerated
+        // vsync renderer by default where supported. Pacing is wall-clock (see
+        // the main loop), so vsync is only for tear-free output, never timing.
+        let canvas = sdl3::render::create_renderer(window, None).expect("create renderer");
+
+        let texture_creator = canvas.texture_creator();
+        let mut target = texture_creator
+            .create_texture_target(
+                PixelFormat::ARGB8888,
+                u32::try_from(WIDTH * multiply).expect("texture width fits u32"),
+                u32::try_from(HEIGHT * multiply).expect("texture height fits u32"),
+            )
+            .expect("create target texture");
+        let mut texture = texture_creator
+            .create_texture_streaming(PixelFormat::ARGB8888, WIDTH as u32, HEIGHT as u32)
+            .expect("create streaming texture");
+        // Two SDL3 behavior changes vs SDL2, restored explicitly here:
+        // - alpha-format textures default to BLENDMODE_BLEND (SDL2: NONE), but
+        //   present_frame leaves the alpha byte untouched (zero), so blending
+        //   would erase the game image.
+        // - new textures inherit the renderer's scale mode, which defaults to
+        //   LINEAR in SDL3; the SDL_RENDER_SCALE_QUALITY hint the C original used
+        //   is deprecated and ignored. NEAREST keeps the upscale pixel-crisp.
+        target.set_blend_mode(BlendMode::None);
+        texture.set_blend_mode(BlendMode::None);
+        target.set_scale_mode(ScaleMode::Nearest);
+        texture.set_scale_mode(ScaleMode::Nearest);
+
+        sdl.mouse().show_cursor(false);
+
+        // 22050 Hz stereo S16, pull-based via the AudioCallback above. SDL3
+        // dropped the fixed sample-buffer size from the spec; the callback is
+        // asked for whatever the stream needs.
+        let audio = sdl.audio().expect("SDL audio subsystem");
+        let spec = AudioSpec::new(Some(SAMPLERATE), Some(2), Some(AudioFormat::s16_sys()));
+        let audio_stream = audio
+            .open_playback_stream::<SdlAudioCallback, i16>(&spec, SdlAudioCallback::new())
+            .expect("open audio stream");
+        audio_stream.resume().expect("resume audio stream");
+
+        let event_pump = sdl.event_pump().expect("SDL event pump");
+
+        // Joystick: event state enabled, then open the first joystick if one
+        // is already connected. Devices plugged in later arrive as
+        // JoyDeviceAdded and are opened there.
+        let (joystick, joy_subsystem) = match sdl.joystick() {
+            Ok(joy) => {
+                joy.set_joystick_events_enabled(true);
+                let first = joy
+                    .joysticks()
+                    .ok()
+                    .and_then(|ids| ids.first().copied())
+                    .and_then(|id| joy.open(id).ok());
+                (first, Some(joy))
+            }
+            Err(_) => (None, None),
+        };
+
+        Self {
+            joystick,
+            joy_subsystem,
+            joy: Joy::new(),
+            event_pump,
+            _audio_stream: audio_stream,
+            target,
+            texture,
+            canvas,
+            multiply,
+            running: true,
+            _video: video,
+            _audio: audio,
+            _sdl: sdl,
+        }
+    }
+
+    // Poll and map one SDL event to a game input: Some(key) per event
+    // (Key::None when it is not game input), None when the queue is empty.
+    // A quit event clears `running`; joystick events update `joy` and yield
+    // their one-shot input.
+    fn next_input(&mut self) -> Option<Key> {
+        match self.event_pump.poll_event() {
             None => None,
             Some(SdlEvent::Quit { .. }) => {
-                do_quit();
+                self.running = false;
                 Some(Key::None)
             }
             Some(SdlEvent::KeyDown {
@@ -152,7 +232,7 @@ fn next_sdl_input(joy: &mut Joy) -> Option<Key> {
                 let sym = keycode_i32(keycode);
                 // Swallow the window key and GUI chords before they become
                 // game input (see swallow_keydown).
-                let state = pump.keyboard_state();
+                let state = self.event_pump.keyboard_state();
                 let gui_held = state.is_scancode_pressed(Scancode::LGui)
                     || state.is_scancode_pressed(Scancode::RGui);
                 Some(if swallow_keydown(sym, gui_held) {
@@ -162,44 +242,124 @@ fn next_sdl_input(joy: &mut Joy) -> Option<Key> {
                 })
             }
             Some(SdlEvent::JoyButtonDown { .. }) => {
-                Some(apply_joy_event(joy, JoyEvent::ButtonDown))
+                Some(self.apply_joy_event(JoyEvent::ButtonDown))
             }
-            Some(SdlEvent::JoyButtonUp { .. }) => Some(apply_joy_event(joy, JoyEvent::ButtonUp)),
+            Some(SdlEvent::JoyButtonUp { .. }) => Some(self.apply_joy_event(JoyEvent::ButtonUp)),
             Some(SdlEvent::JoyAxisMotion {
                 axis_idx: 0, value, ..
-            }) => Some(apply_joy_event(joy, JoyEvent::Axis0(value))),
+            }) => Some(self.apply_joy_event(JoyEvent::Axis0(value))),
             Some(SdlEvent::JoyDeviceAdded { which, .. }) => {
-                open_joystick(which);
+                self.open_joystick(which);
                 Some(Key::None)
             }
             Some(_) => Some(Key::None),
         }
-    })
+    }
+
+    // Update the joystick state and return the one-shot input the event makes
+    // (Key::Else for a button press, Key::None otherwise).
+    fn apply_joy_event(&mut self, ev: JoyEvent) -> Key {
+        let (state, input) = map_joy_event(self.joy, ev);
+        self.joy = state;
+        input
+    }
+
+    // Open a joystick if none is open yet (startup + hotplug).
+    fn open_joystick(&mut self, id: JoystickId) {
+        if self.joystick.is_some() {
+            return;
+        }
+        if let Some(sub) = self.joy_subsystem.as_ref()
+            && let Ok(j) = sub.open(id)
+        {
+            self.joystick = Some(j);
+        }
+    }
 }
 
-// Snapshot one frame's input: drain the whole event queue into one-shot
-// events, then read the held keys and joystick state. Reading held keys
-// after the drain means a key pressed this frame already counts as held.
-fn poll_frame_input() -> FrameInput {
-    let mut joy = JOY_STATE.with(|s| s.get());
-    let mut events = Vec::new();
-    while let Some(key) = next_sdl_input(&mut joy) {
-        events.push(key);
-    }
-    JOY_STATE.with(|s| s.set(joy));
-    let held = EVENT_PUMP.with(|p| {
-        let pump = p.borrow();
-        let pump = pump
-            .as_ref()
-            .expect("poll_frame_input called before run() initialised SDL");
-        let state = pump.keyboard_state();
+impl Platform for SdlPlatform {
+    // Snapshot one frame's input: drain the whole event queue into one-shot
+    // events, then read the held keys and joystick state. Reading held keys
+    // after the drain means a key pressed this frame already counts as held.
+    fn poll_frame(&mut self) -> FrameInput {
+        let mut events = Vec::new();
+        while let Some(key) = self.next_input() {
+            events.push(key);
+        }
+        let state = self.event_pump.keyboard_state();
         let mut held = [false; 36];
         for (slot, &scancode) in SDL_SCANCODES.iter().enumerate() {
             held[slot] = state.is_scancode_pressed(scancode);
         }
-        held
-    });
-    FrameInput::new(events, held, joy)
+        FrameInput::new(events, held, self.joy)
+    }
+
+    fn running(&self) -> bool {
+        self.running
+    }
+
+    fn present(&mut self, video: &Video) {
+        present_frame(video, &mut self.texture);
+
+        // Re-letterbox for the window's current size. output_size is the
+        // renderer's drawable size in pixels, so HiDPI scaling is handled;
+        // fall back to the window's screen-coordinate size on error. In
+        // fullscreen the size never changes; in `--windowed` mode a reshaped
+        // window is re-fit every frame.
+        let (win_w, win_h) = self
+            .canvas
+            .output_size()
+            .unwrap_or_else(|_| self.canvas.window().size());
+        let (fit, new_multiply) = video_viewport(
+            i32::try_from(win_w).expect("window width < 2^31"),
+            i32::try_from(win_h).expect("window height < 2^31"),
+        );
+        let Viewport {
+            x: vx,
+            y: vy,
+            w: vw,
+            h: vh,
+        } = fit;
+        if new_multiply != self.multiply {
+            // The window crossed an integer-scale threshold: recreate the
+            // upscale target at the new multiply (same SDL3 modes as in new()).
+            self.multiply = new_multiply;
+            let mut target = self
+                .canvas
+                .texture_creator()
+                .create_texture_target(
+                    PixelFormat::ARGB8888,
+                    u32::try_from(WIDTH * self.multiply).expect("texture width fits u32"),
+                    u32::try_from(HEIGHT * self.multiply).expect("texture height fits u32"),
+                )
+                .expect("create target texture");
+            target.set_blend_mode(BlendMode::None);
+            target.set_scale_mode(ScaleMode::Nearest);
+            self.target = target;
+        }
+
+        let [r, g, b] = colour_rgb(video.border_index());
+        self.canvas.set_draw_color(Color::RGB(r, g, b));
+        self.canvas.clear();
+        self.canvas
+            .with_texture_canvas(&mut self.target, |c| {
+                c.copy(&self.texture, None, None)
+                    .expect("copy game texture to target");
+            })
+            .expect("render target support");
+        if vw > 0 && vh > 0 {
+            let viewport = Rect::new(
+                vx,
+                vy,
+                u32::try_from(vw).expect("viewport width fits u32"),
+                u32::try_from(vh).expect("viewport height fits u32"),
+            );
+            self.canvas
+                .copy(&self.target, None, viewport)
+                .expect("copy target to window");
+        }
+        self.canvas.present();
+    }
 }
 
 // The window-manager ("Super"/GUI) keys. The game has no binding for them
@@ -278,118 +438,15 @@ pub(crate) fn run() -> ExitCode {
         eprintln!("jetsetrusty: --items {v} (remaining-item count overridden at game start)");
     }
 
-    // SDL init ----------------------------------------------------------------
-    let sdl = sdl3::init().expect("SDL init");
-    sdl3::hint::set("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0");
-
-    let video = sdl.video().expect("SDL video subsystem");
-    let mode = video.displays().expect("list displays")[0]
-        .get_mode()
-        .expect("desktop display mode");
-
-    // The letterboxed viewport is recomputed every frame in the main loop from
-    // the window's current drawable size: the multiply is the integer upscale
-    // of the game texture into the target texture below. Initialised from the
-    // desktop mode — in `--windowed` mode the first loop iteration recomputes
-    // it from the actual window size before anything is drawn.
-    // Initial multiply from the desktop mode (the loop below's target texture
-    // is created at this scale); the loop's per-frame letterbox re-fits the
-    // viewport anyway — in `--windowed` mode from the actual window size
-    // before anything is drawn — so the startup geometry is never read.
-    let (_, mut multiply) = video_viewport(mode.w, mode.h);
-
-    // Window and renderer -----------------------------------------------------
-    // SDL3 dropped SDL_WINDOW_FULLSCREEN_DESKTOP: plain fullscreen is
-    // borderless at the desktop resolution, which is what we want.
-    // `--windowed` instead opens a resizable window at an integer scale of the
-    // full 272x208 screen (game area + border); the per-frame letterbox in the
-    // main loop keeps the game at 4:3 inside whatever shape the window manager
-    // gives the window, with the border colour filling the bars.
-    let window = if flags.windowed {
-        let (ww, wh) = windowed_size(mode.w, mode.h);
-        video
-            .window(
-                "Jet-Set Willy",
-                u32::try_from(ww).expect("window width fits u32"),
-                u32::try_from(wh).expect("window height fits u32"),
-            )
-            .position_centered()
-            .resizable()
-            .build()
-            .expect("create window")
-    } else {
-        video
-            .window("Jet-Set Willy", 0, 0)
-            .position_centered()
-            .fullscreen()
-            .build()
-            .expect("create window")
-    };
-    // SDL3 dropped the renderer flags: create_renderer picks an accelerated
-    // vsync renderer by default where supported. Pacing is wall-clock (see
-    // the main loop), so vsync is only for tear-free output, never timing.
-    let mut canvas = sdl3::render::create_renderer(window, None).expect("create renderer");
-
-    let texture_creator = canvas.texture_creator();
-    let mut target = texture_creator
-        .create_texture_target(
-            PixelFormat::ARGB8888,
-            u32::try_from(WIDTH * multiply).expect("texture width fits u32"),
-            u32::try_from(HEIGHT * multiply).expect("texture height fits u32"),
-        )
-        .expect("create target texture");
-    let mut texture = texture_creator
-        .create_texture_streaming(PixelFormat::ARGB8888, WIDTH as u32, HEIGHT as u32)
-        .expect("create streaming texture");
-    // Two SDL3 behavior changes vs SDL2, restored explicitly here:
-    // - alpha-format textures default to BLENDMODE_BLEND (SDL2: NONE), but
-    //   present_frame leaves the alpha byte untouched (zero), so blending
-    //   would erase the game image.
-    // - new textures inherit the renderer's scale mode, which defaults to
-    //   LINEAR in SDL3; the SDL_RENDER_SCALE_QUALITY hint the C original used
-    //   is deprecated and ignored. NEAREST keeps the upscale pixel-crisp.
-    target.set_blend_mode(BlendMode::None);
-    texture.set_blend_mode(BlendMode::None);
-    target.set_scale_mode(ScaleMode::Nearest);
-    texture.set_scale_mode(ScaleMode::Nearest);
-
-    sdl.mouse().show_cursor(false);
-
-    // Audio -------------------------------------------------------------------
-    // 22050 Hz stereo S16 (i16 Channel = native-endian S16SYS), pull-based via
-    // the AudioCallback above. SDL3 dropped the fixed sample-buffer size from
-    // the spec; the callback is asked for whatever the stream needs.
-    let audio = sdl.audio().expect("SDL audio subsystem");
-    let spec = AudioSpec::new(Some(SAMPLERATE), Some(2), Some(AudioFormat::s16_sys()));
-    let audio_stream = audio
-        .open_playback_stream::<SdlAudioCallback, i16>(&spec, SdlAudioCallback::new())
-        .expect("open audio stream");
-    audio_stream.resume().expect("resume audio stream");
-
-    // Events, keyboard, joystick, RNG -----------------------------------------
-    let event_pump = sdl.event_pump().expect("SDL event pump");
-    EVENT_PUMP.with(|p| *p.borrow_mut() = Some(event_pump));
-
-    // Joystick (upstream 69070b9): SDL_INIT_JOYSTICK + event state enabled,
-    // then open the first joystick if one is already connected. Devices
-    // plugged in later arrive as JoyDeviceAdded and are opened there.
-    if let Ok(joy) = sdl.joystick() {
-        joy.set_joystick_events_enabled(true);
-        if let Some(first) = joy.joysticks().ok().and_then(|ids| ids.first().copied())
-            && let Ok(j) = joy.open(first)
-        {
-            JOYSTICK.with(|jh| *jh.borrow_mut() = Some(j));
-        }
-        JOY_SUBSYSTEM.with(|s| *s.borrow_mut() = Some(joy));
-    }
+    let mut platform = SdlPlatform::new(&flags);
 
     // Seed from the wall clock, like the C original's srand(time(NULL)).
+    // srand truncates time_t to unsigned int: keep the low 32 bits exactly.
+    // Game::new seeds the world's generator with it.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    // C's srand(time(NULL)) truncates time_t to unsigned int: keep the low
-    // 32 bits exactly. Game::new seeds the world's generator with it.
     let mut game = Game::new(
         u32::try_from(now & 0xffff_ffff).expect("masked to 32 bits"),
         env!("BUILD"),
@@ -398,39 +455,25 @@ pub(crate) fn run() -> ExitCode {
 
     audio_init();
 
-    // Timers ------------------------------------------------------------------
-    let mut timer_frame = Timer {
-        acc: 0,
-        rate: 0,
-        remainder: 0,
-        divisor: 0,
-    };
-    let mut timer_flash = Timer {
-        acc: 0,
-        rate: 0,
-        remainder: 0,
-        divisor: 0,
-    };
+    let mut timer_frame = Timer::default();
+    let mut timer_flash = Timer::default();
     // One game tick per loop iteration; the loop itself is throttled to
-    // TICKRATE iterations/second by the wall-clock pacer below (a port of the
-    // original C System_StartFrame). The renderer still requests vsync for
-    // tear-free output, but vsync must not be relied on for pacing: several
-    // drivers and compositors silently ignore PRESENTVSYNC, which lets the
-    // loop spin unthrottled and the game run many times too fast.
+    // TICKRATE iterations/second by the wall-clock pacer below. The renderer
+    // still requests vsync for tear-free output, but vsync must not be relied
+    // on for pacing: several drivers and compositors silently ignore it, which
+    // lets the loop spin unthrottled and the game run many times too fast.
     timer_set(&mut timer_frame, TICKRATE, TICKRATE);
     timer_set(&mut timer_flash, 25, TICKRATE * 8);
 
-    // Main loop ---------------------------------------------------------------
-    // Wall-clock pacer: frame_time is set to now+1000 per rendered frame, while
-    // now * TICKRATE puts the millisecond clock on the same scale, so the loop
-    // runs one iteration per 1000/TICKRATE ms (60 Hz). Unlike the C original
-    // (System_StartFrame, which does `time += 1000` and therefore fast-forwards
-    // to catch up after any stall), we restart frame_time from the current wall
-    // clock, dropping any backlog: if the loop stalled (e.g. the window was
-    // unfocused and vsync blocked present()), the game resumes at 60 Hz instead
-    // of bursting at full speed. Deliberate deviation from the C original.
+    // Main loop. Wall-clock pacer: frame_time is set to now+1000 per rendered
+    // frame, while now * TICKRATE puts the millisecond clock on the same
+    // scale, so the loop runs one iteration per 1000/TICKRATE ms (60 Hz).
+    // Restarting frame_time from the current wall clock - rather than
+    // accumulating like the C original's System_StartFrame - drops any
+    // backlog after a stall: the game resumes at 60 Hz instead of bursting
+    // at full speed. Deliberate deviation from the C original.
     let mut frame_time: u64 = 0;
-    while GAME_RUNNING.load(Relaxed) && !game.quit_requested {
+    while platform.running() && !game.quit_requested {
         while pacer_should_wait(frame_time, sdl3::timer::ticks()) {
             sdl3::timer::delay(1);
         }
@@ -439,70 +482,15 @@ pub(crate) fn run() -> ExitCode {
         let frame = timer_update(&mut timer_frame);
 
         for _ in 0..frame {
-            game.frame(&mut timer_flash, poll_frame_input());
+            let input = platform.poll_frame();
+            game.frame(&mut timer_flash, input);
         }
 
-        present_frame(&game.video, &mut texture);
-
-        // Re-letterbox for the window's current size. output_size is the
-        // renderer's drawable size in pixels, so HiDPI scaling is handled;
-        // fall back to the window's screen-coordinate size on error. In
-        // fullscreen the size never changes, so this yields the same viewport
-        // as at startup; in `--windowed` mode a reshaped window is re-fit
-        // every frame.
-        let (win_w, win_h) = canvas
-            .output_size()
-            .unwrap_or_else(|_| canvas.window().size());
-        let (fit, new_multiply) = video_viewport(
-            i32::try_from(win_w).expect("window width < 2^31"),
-            i32::try_from(win_h).expect("window height < 2^31"),
-        );
-        let Viewport {
-            x: vx,
-            y: vy,
-            w: vw,
-            h: vh,
-        } = fit;
-        if new_multiply != multiply {
-            // The window crossed an integer-scale threshold: recreate the
-            // upscale target at the new multiply (same SDL3 modes as below).
-            multiply = new_multiply;
-            target = texture_creator
-                .create_texture_target(
-                    PixelFormat::ARGB8888,
-                    u32::try_from(WIDTH * multiply).expect("texture width fits u32"),
-                    u32::try_from(HEIGHT * multiply).expect("texture height fits u32"),
-                )
-                .expect("create target texture");
-            target.set_blend_mode(BlendMode::None);
-            target.set_scale_mode(ScaleMode::Nearest);
-        }
-
-        let [r, g, b] = colour_rgb(game.video.border_index());
-        canvas.set_draw_color(Color::RGB(r, g, b));
-        canvas.clear();
-        canvas
-            .with_texture_canvas(&mut target, |c| {
-                c.copy(&texture, None, None)
-                    .expect("copy game texture to target");
-            })
-            .expect("render target support");
-        if vw > 0 && vh > 0 {
-            let viewport = Rect::new(
-                vx,
-                vy,
-                u32::try_from(vw).expect("viewport width fits u32"),
-                u32::try_from(vh).expect("viewport height fits u32"),
-            );
-            canvas
-                .copy(&target, None, viewport)
-                .expect("copy target to window");
-        }
-        canvas.present();
+        platform.present(&game.video);
     }
 
-    // Teardown: SDL_Quit and friends run via Drop when sdl, canvas, the
-    // textures, and the audio stream go out of scope.
+    // Teardown runs via Drop when the platform (and with it the game) goes
+    // out of scope.
     ExitCode::SUCCESS
 }
 

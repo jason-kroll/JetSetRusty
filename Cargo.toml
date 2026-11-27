@@ -14,7 +14,12 @@ unreachable_pub = "deny"
 # statically, so no system SDL3 package is needed (Ubuntu/Pop!_OS 24.04 does
 # not ship libsdl3-dev) and the binary has no runtime SDL dependency. Costs a
 # slower first build; requires cmake + a C compiler.
-sdl3 = { version = "0.22", features = ["build-from-source-static"] }
+# unsafe_textures: without it Texture<'r> borrows its TextureCreator, which
+# makes the renderer's textures unnameable in a struct field. With it Texture
+# is a plain 'static handle (no Drop impl; SDL frees the textures when the
+# renderer is destroyed, so no explicit texture teardown is needed). The
+# unsafe this permits lives inside the sdl3 crate; ours stays zero-unsafe.
+sdl3 = { version = "0.22", features = ["build-from-source-static", "unsafe_textures"] }
 
 [lints.clippy]
 cast_lossless = "deny"

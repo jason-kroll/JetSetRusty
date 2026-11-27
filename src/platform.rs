@@ -5,6 +5,7 @@
 // held keys and joystick state from that snapshot mid-frame.
 
 use crate::common::Key;
+use crate::video::Video;
 use sdl3::keyboard::{Keycode, Scancode};
 use std::sync::LazyLock;
 
@@ -78,6 +79,19 @@ impl FrameInput {
     pub(crate) fn joy_fire(&self) -> bool {
         self.joy.fire
     }
+}
+
+/// What the two entry points provide: per-frame input, a running flag, and
+/// presenting the frame. SdlPlatform (game_main.rs) and ReplayPlatform
+/// (replay.rs) implement it.
+pub(crate) trait Platform {
+    /// Drain all pending input events and snapshot the held keys and
+    /// joystick state for this frame.
+    fn poll_frame(&mut self) -> FrameInput;
+    /// False once a quit was requested (SDL quit event or in-game Escape).
+    fn running(&self) -> bool;
+    /// Push the frame to the screen; a no-op under replay.
+    fn present(&mut self, video: &Video);
 }
 
 // SDL3 keycodes are u32 (SDL_Keycode); the game's input mapping works in i32.
