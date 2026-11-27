@@ -193,3 +193,15 @@ Assisted-by: mistral-vibe:glm-5.3-flash
 ## Independent review
 
 After completing each phase or multi-step change, spawn the `reviewer` subagent (a fresh-eyes child; its pi definition is `~/.pi/agent/agents/reviewer.md`, or `~/.vibe/agents/reviewer.toml` when running under Vibe) with the artifact under test and the claim it makes — a diff, a plan section, or a golden enumeration — in one message. It reads only what you pass it and reports a verdict with file-and-line evidence; apply only what its verdict proves. Check its configured model for the `Assisted-by` trailer rather than assuming it matches the main session.
+
+Please remind the reviewer agent to consider the following:
+- What problem does this solve for a reader or maintainer?
+- Is doing nothing better?
+- Does it reduce concepts, or merely move them?
+- What can be deleted?
+- Is the payoff proportional to the churn?
+
+Remember that we should in general start with the simplest possible thing, and
+that additional complexity should be justified by its benefits against its
+costs.
+
