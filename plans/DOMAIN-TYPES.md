@@ -235,10 +235,9 @@ mark "as of audit"), and `ROOMS.md:23` (`GAME_STATE.level` ->
   `u8::from`-style lossless conversions, not `as`, at boundaries.
 - Reviewer after each phase, given the phase diff and this plan.
 - New code should digit-group long literals and backtick doc words where
-  cheap; the 221-literal cleanup from the TARGET-ARCHITECTURE decision
-  record is now a standalone tiny mechanical commit (D3 is parked), not
-  a gate. Full `clippy::pedantic` is deliberately not enforced (roadmap
-  step 7 dropped at `4166639`).
+  cheap; the 221-literal cleanup landed at `5e1010a` (fmt fix `df8b903`).
+  Full `clippy::pedantic` is deliberately not enforced (roadmap step 7
+  dropped at `4166639`).
 
 ## Size estimate
 

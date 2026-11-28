@@ -195,7 +195,7 @@ Target yardsticks. These move toward their goal plan by plan:
 
 | yardstick | today | target |
 |---|---|---|
-| `clippy::pedantic` (whole group) | 303 at `bd9788f` | deliberately not enforced - see roadmap step 7 (dropped) |
+| `clippy::pedantic` (whole group) | 82 at `df8b903` (the 221 `unreadable_literal` sites were digit-grouped at `5e1010a`) | deliberately not enforced - see roadmap step 7 (dropped) |
 | files with mutable statics / `thread_local!`s for state | 0 `thread_local!` in `src/` (since `e0030ad`); the only mutable process statics are audio.rs's `MIXER` Mutex + `MUSIC_PLAYING`/`MUSIC_CLOCK` atomics | 0 outside the platform shell; the audio back-channel atomics in one module |
 | `GAME_STATE` | gone (deleted in Phase 5, `5b905dd`; was 17 atomics + 4 mutexes at `195c4cc`, 15 at `b76a605` after Phase 1 dissolved `input`/`audio_pan_x`) | gone |
 | `Mutex` shared with the audio thread | 1 (`MIXER`, audio.rs) | kept at 1 by design: the SDL audio callback owns the mixer; game code only ever locks it for one batch-apply drain per step, never across a render (step 5) |
@@ -217,12 +217,13 @@ types and methods take over (refreshed at `900257f`):
 the glibc RNG constants and vectors in rng.rs, two FNV literals in
 replay.rs), 43 `doc_markdown`, and ~39 one-line idiom fixes.
 
-- **(2026-11-26, retained as a cleanup only):** digit-group the 221
-  literals (`0x0018_4cbb`) rather than exempt the lint. This stays as a
-  standalone readability cleanup of the pinned tables (it can ride
-  along in DOMAIN-TYPES D3 or land as its own mechanical commit), not
-  as part of enforcing pedantic; the goldens and rng unit vectors pin
-  every value, so it is zero-risk.
+- **(2026-11-26, executed at `5e1010a`):** digit-group the 221
+  `unreadable_literal` sites (`0x0018_4cbb`) rather than exempt the
+  lint. Done as a standalone mechanical cleanup (clippy-suggestion-
+  driven: 128 audio.rs `FREQUENCY_TABLE`, 91 rng.rs, 2 replay.rs FNV),
+  not as part of enforcing pedantic; the goldens and rng unit vectors
+  pin every value, so it was zero-risk. `df8b903` applied the rustfmt
+  rewrap of the 7 over-width rng.rs vector lines.
 - **(2026-11-27, at `4166639`): drop full pedantic enforcement (roadmap
   step 7).** Re-measured, 0 of the 303 catch bugs - the crate's real
   hazard classes (casts, `unwrap`, pub leaks) are already denied in

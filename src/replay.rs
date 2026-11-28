@@ -205,10 +205,10 @@ impl Platform for ReplayPlatform<'_> {
 fn fnv1a(hash: &mut u64, bytes: &[u8]) {
     for &b in bytes {
         *hash ^= u64::from(b);
-        *hash = hash.wrapping_mul(0x100000001b3);
+        *hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
 }
-const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 
 fn write_ppm(path: &str, video: &Video) -> std::io::Result<()> {
     let mut out = format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
