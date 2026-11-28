@@ -195,7 +195,7 @@ Target yardsticks. These move toward their goal plan by plan:
 
 | yardstick | today | target |
 |---|---|---|
-| `clippy::pedantic` warnings | 303 | 0, enforced in `Cargo.toml` `[lints.clippy]` |
+| `clippy::pedantic` (whole group) | 303 at `bd9788f` | deliberately not enforced - see roadmap step 7 (dropped) |
 | files with mutable statics / `thread_local!`s for state | 1 (game_main.rs platform shell; audio atomics in audio.rs) after Part 2 | 0 outside the platform shell; the audio back-channel atomics in one module |
 | `GAME_STATE` | gone (deleted in Phase 5, `5b905dd`; was 17 atomics + 4 mutexes at `195c4cc`, 15 at `b76a605` after Phase 1 dissolved `input`/`audio_pan_x`) | gone |
 | `Mutex` shared with the audio thread | 1 (`AUDIO_STATE`) | 0 (message passing) |
@@ -211,26 +211,28 @@ types and methods take over:
 | `.expect(` calls | 149 |
 | `try_from` calls | 81 |
 
-**About the pedantic count:** 221 of the 303 are
-`clippy::unreadable_literal`, almost all in two tables: the audio
-frequency table (audio.rs) and the glibc RNG constants (rng.rs), plus
-one FNV constant. That's a decision, not a chore:
+**About the pedantic count (decision record):** at `bd9788f` the
+`clippy::pedantic` group reports 303 warnings: 221
+`clippy::unreadable_literal` (the audio frequency table in audio.rs,
+the glibc RNG constants and vectors in rng.rs, two FNV literals in
+replay.rs), 43 `doc_markdown`, and ~39 one-line idiom fixes.
 
-- **(a)** digit-group them (`0x0018_4cbb`), which is mechanical and
-  safe, since the goldens pin the values
-- **(b)** exempt that one lint in `Cargo.toml` with a written reason,
-  which is config rather than an `#[allow]`, so the zero-`allow` rule
-  survives
-
-  **Decision (2026-11-26): (a).** Digit-grouping repairs all 221 sites
-  outright and keeps full pedantic enforcement with zero exemptions,
-  and the goldens pin the values; (b) would permanently exempt sites
-  that grouping fixes. Execution is roadmap item 7, deliberately after
-  OWNED-GAME-STATE Part 2 so the mechanical sweep does not interleave
-  with the Phase 7-8 churn.
-
-The other ~82 are small idiom fixes (`doc_markdown` ×39 is just
-backticks in comments).
+- **(2026-11-26, retained as a cleanup only):** digit-group the 221
+  literals (`0x0018_4cbb`) rather than exempt the lint. This stays as a
+  standalone readability cleanup of the pinned tables (it can ride
+  along in DOMAIN-TYPES D3 or land as its own mechanical commit), not
+  as part of enforcing pedantic; the goldens and rng unit vectors pin
+  every value, so it is zero-risk.
+- **(2026-11-27, at `4166639`): drop full pedantic enforcement (roadmap
+  step 7).** Re-measured, 0 of the 303 catch bugs - the crate's real
+  hazard classes (casts, `unwrap`, pub leaks) are already denied in
+  `Cargo.toml` and gated by `-D warnings`; the rest is formatting,
+  comment typography and opinion, and enforcing the group would force
+  permanent exemptions on deliberate design
+  (`struct_excessive_bools` on `Game`, `large_stack_arrays` on the
+  framebuffer, `struct_field_names` on C-parity field names). A curated
+  deny-list is the mainstream shape for a bin crate; blanket pedantic
+  would make it atypical, not exemplary. No `Cargo.toml` change.
 
 ## Roadmap
 
@@ -305,11 +307,17 @@ to attach to.
      least one frame after loader.rs:102's write.
 6. **DOMAIN-TYPES (new plan, continuing NARROW-TYPES).** Newtypes and
    enums for rooms, tiles, positions, colours and notes. Move the
-   invariants into types and watch `.expect`/`try_from` fall.
-7. **PEDANTIC (new plan, independent).** Make the crate clean under
-   `clippy::pedantic` and enforce it in `Cargo.toml`. It touches
-   nothing structural, so it can run any time. Decide (a) or (b) above
-   first.
+   invariants into types and watch `.expect`/`try_from` fall. Scoped
+   to D1 (`RoomId`) only at `ae8e248`; D2-D4 parked (see
+   `plans/DOMAIN-TYPES.md`, *Scope decision*).
+7. **PEDANTIC - dropped (2026-11-27, at `4166639`).** Full
+   `clippy::pedantic` enforcement was considered and rejected: at
+   `bd9788f` all 303 warnings are formatting, typography or opinion
+   with no correctness delta over the curated deny-list, and enforcing
+   the group would tax deliberate design (see the decision record
+   above). The one keeper - digit-grouping the 221
+   `unreadable_literal` sites in the pinned tables - stays as a
+   standalone cleanup, not a gate.
 
 Each item becomes its own plan in `plans/` when it starts, with the
 same discipline as the others: line anchors, gates and goldens after
@@ -328,5 +336,8 @@ fx types. Step 4 (PLATFORM-SEAM) complete (`3a8a3ff` last): game code
 reads a per-frame `FrameInput` from a `Platform` impl instead of
 platform statics; no `thread_local!` remains. Step 5
 (AUDIO-MESSAGE-PASSING) complete (`a17f852` last): the mixer is pure,
-game code queues `AudioCommand`s, back-channel via atomics. Next on
-this roadmap: step 6 (DOMAIN-TYPES).
+game code queues `AudioCommand`s, back-channel via atomics. Step 7
+(PEDANTIC) was dropped at `4166639` (see step 7). The last open
+roadmap item is step 6 (DOMAIN-TYPES, `plans/DOMAIN-TYPES.md`, opened
+at `33f52c6`, scoped to D1 (`RoomId`) only at `ae8e248`; D2-D4
+parked).

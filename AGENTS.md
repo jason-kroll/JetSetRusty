@@ -168,7 +168,7 @@ valgrind --error-exitcode=1 ./target/debug/jetsetrusty 2>&1 | head -40
 
 ## Plans and history
 
-`plans/README.md` is the index. Every plan there is delivered history; no plan is currently open (OWNED-GAME-STATE is complete through Phase 8, `eb6f789`). Each plan file carries a status banner under its title and a `## Status` section with its commit list, so a COMPLETE plan must not be re-executed; new work gets a new plan document. `plans/TARGET-ARCHITECTURE.md` defines what "idiomatic Rust" means for this codebase and is the yardstick for judging whether a proposed refactor is worth making.
+`plans/README.md` is the index. Every plan there is delivered history except the one open decision: DOMAIN-TYPES (roadmap step 6), scoped to phase D1 (`RoomId`) only, D2-D4 parked (OWNED-GAME-STATE itself is complete through Phase 8, `eb6f789`). Each plan file carries a status banner under its title and a `## Status` section with its commit list, so a COMPLETE plan must not be re-executed; new work gets a new plan document. `plans/TARGET-ARCHITECTURE.md` defines what "idiomatic Rust" means for this codebase and is the yardstick for judging whether a proposed refactor is worth making.
 
 ## Commit messages and provenance
 

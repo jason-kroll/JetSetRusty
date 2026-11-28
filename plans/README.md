@@ -11,7 +11,11 @@ Read it first when judging whether a proposed change is worth making.
 
 ## Open
 
-None. New work (for example deeper per-room golden coverage beyond the
+| Document | State |
+|---|---|
+| [DOMAIN-TYPES.md](DOMAIN-TYPES.md) | **Open** (roadmap step 6, written at `bd9788f`): newtypes/enums for rooms (`RoomId`), palette indices (`PaletteIndex`), audio `Note`/`Pan` and tile slots (`TileSlot`); tile-cell and pixel domains deferred with rationale. Scoped to D1 (`RoomId`) only; D2-D4 parked with rationale. Phase D1 + docs (D5). |
+
+New work (for example deeper per-room golden coverage beyond the
 left-edge sweeps) needs a new plan document, not the reopening of a
 COMPLETE one.
 
