@@ -20,7 +20,7 @@ something.
 
 The `No.` column is the **0-based level index used everywhere in this
 codebase**: the `// Level N:` comments and room `title`s in
-[src/levels.rs](/src/levels.rs), `GAME_STATE.level`, the replay `set level N`
+[src/levels.rs](/src/levels.rs), `Game.level` (a `RoomId` since `900257f`), the replay `set level N`
 directive, and the `sweep-NN` scenarios. All 60 numbered rows below were
 checked against `src/levels.rs` and match its room order and titles exactly.
 

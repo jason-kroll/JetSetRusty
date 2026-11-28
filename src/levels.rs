@@ -1,4 +1,4 @@
-use crate::common::WIDTH;
+use crate::common::{RoomId, WIDTH};
 use crate::game::Direction;
 use crate::video::{Video, video_text_width};
 
@@ -33,6 +33,9 @@ struct LevelInfo {
 #[derive(Clone, Copy)]
 struct LevelData {
     pub(crate) title: &'static str,
+    // Exit cells: the target room 1..=59, or 0 = "no exit" (inherited from
+    // C, where 0 collides with valid room 0). Kept i32 for that sentinel;
+    // see room_from_map_cell in game.rs.
     pub(crate) map: [i32; 4],
     pub(crate) data: [i32; LEVEL_TILES],
     pub(crate) gfx: [[u8; 8]; 10],
@@ -4975,11 +4978,11 @@ impl LevelsFx {
     }
 
     // C: Level_EraseItem
-    pub(crate) fn erase_item(&mut self, level: i32, tile: i32) {
+    pub(crate) fn erase_item(&mut self, level: RoomId, tile: i32) {
         let tile = usize::try_from(tile).expect("item tile is non-negative");
-        let level = usize::try_from(level).expect("level 0..59");
-        self.active[level].data[tile] = 0;
-        let attr = self.active[level].info[0].attr;
+        let level_idx = level.index();
+        self.active[level_idx].data[tile] = 0;
+        let attr = self.active[level_idx].info[0].attr;
         let t = &mut self.tile[tile];
         t.tile_type = TileType::Space;
         t.gfx = GFX_SPACE;
@@ -5050,8 +5053,8 @@ impl LevelsFx {
 
     // C: Level_Init. c"" literals forbid the interior nul bytes these
     // control strings carry.
-    pub(crate) fn init(&mut self, video: &mut Video, level: i32) {
-        let level_idx = usize::try_from(level).expect("level 0..59");
+    pub(crate) fn init(&mut self, video: &mut Video, level: RoomId) {
+        let level_idx = level.index();
 
         // Bind the fields directly: they are disjoint fields of a plain
         // struct, so the borrow checker sees that already.
@@ -5128,8 +5131,8 @@ struct Tile {
     pub(crate) draw_mode: DrawMode,
 }
 
-pub(crate) fn level_dir(level: i32, dir: Direction) -> i32 {
-    LEVEL_DATA[usize::try_from(level).expect("level 0..59")].map[dir as usize]
+pub(crate) fn level_dir(level: RoomId, dir: Direction) -> i32 {
+    LEVEL_DATA[level.index()].map[dir as usize]
 }
 
 pub(crate) fn level_item_count() -> i32 {

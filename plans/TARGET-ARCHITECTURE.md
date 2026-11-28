@@ -186,7 +186,7 @@ Hard gates, kept true at every commit:
 
 | yardstick | today |
 |---|---|
-| goldens byte-identical | yes (24 scenarios) |
+| goldens byte-identical | yes (24 test fns; 73 scenario files incl. `sweep-00..59`) |
 | `unsafe` in `src/` | 0 |
 | `#[allow]` / `#[expect]` in `src/` | 0 |
 | `cargo clippy --all-targets -- -D warnings` | clean |
@@ -196,20 +196,20 @@ Target yardsticks. These move toward their goal plan by plan:
 | yardstick | today | target |
 |---|---|---|
 | `clippy::pedantic` (whole group) | 303 at `bd9788f` | deliberately not enforced - see roadmap step 7 (dropped) |
-| files with mutable statics / `thread_local!`s for state | 1 (game_main.rs platform shell; audio atomics in audio.rs) after Part 2 | 0 outside the platform shell; the audio back-channel atomics in one module |
+| files with mutable statics / `thread_local!`s for state | 0 `thread_local!` in `src/` (since `e0030ad`); the only mutable process statics are audio.rs's `MIXER` Mutex + `MUSIC_PLAYING`/`MUSIC_CLOCK` atomics | 0 outside the platform shell; the audio back-channel atomics in one module |
 | `GAME_STATE` | gone (deleted in Phase 5, `5b905dd`; was 17 atomics + 4 mutexes at `195c4cc`, 15 at `b76a605` after Phase 1 dissolved `input`/`audio_pan_x`) | gone |
-| `Mutex` shared with the audio thread | 1 (`AUDIO_STATE`) | 0 (message passing) |
+| `Mutex` shared with the audio thread | 1 (`MIXER`, audio.rs) | kept at 1 by design: the SDL audio callback owns the mixer; game code only ever locks it for one batch-apply drain per step, never across a render (step 5) |
 | `REPLAY_MODE`-style mode flags in game code | yes | 0 (platform trait) |
 
 Trend metrics. These have no exact target, but they should fall as
-types and methods take over:
+types and methods take over (refreshed at `900257f`):
 
 | metric | today |
 |---|---|
-| `pub(crate) fn` (mostly free functions) vs `impl` blocks | 135 vs 22 |
-| `i32` mentions | 295 |
-| `.expect(` calls | 149 |
-| `try_from` calls | 81 |
+| `pub(crate) fn` vs `impl` methods | 135 total (~27 free fns / ~108 methods after METHODS) |
+| `i32` mentions | 315 |
+| `.expect(` calls | 103 |
+| `try_from` calls | 79 |
 
 **About the pedantic count (decision record):** at `bd9788f` the
 `clippy::pedantic` group reports 303 warnings: 221
@@ -292,7 +292,8 @@ to attach to.
      those values would now see the old value. Find any such
      read-after-write before changing anything.
    - **Audit result (2026-11-26, reviewer-assess, corrected by
-     reviewer-docs):** two same-frame read-after-write sites are
+     reviewer-docs; line numbers as of that audit and since drifted):**
+     two same-frame read-after-write sites are
      confirmed. (i) title.rs:226 (`do_title_init`, ticker step 4)
      starts the title music and the same frame's drawer reads
      `audio_music_playing` at title.rs:122 (step 5); title.rs:86 reads
@@ -305,11 +306,12 @@ to attach to.
      mid-step. Draining only before rendering would diverge the
      goldens in both cases. loader.rs:60 is safe: its read is at
      least one frame after loader.rs:102's write.
-6. **DOMAIN-TYPES (new plan, continuing NARROW-TYPES).** Newtypes and
-   enums for rooms, tiles, positions, colours and notes. Move the
-   invariants into types and watch `.expect`/`try_from` fall. Scoped
-   to D1 (`RoomId`) only at `ae8e248`; D2-D4 parked (see
-   `plans/DOMAIN-TYPES.md`, *Scope decision*).
+6. **DOMAIN-TYPES - complete (D1) at `900257f`.** Newtypes/enums for the
+   domain values. D1 (`RoomId`, 0..=59) landed at `900257f`: the seven
+   `level 0..59` expects fell (`.expect(` 110->103, `try_from(` 84->79).
+   D2-D4 (`PaletteIndex`, `Note`/`Pan`, `TileSlot`) parked at `ae8e248`
+   (see `plans/DOMAIN-TYPES.md`, *Scope decision*); the tile-cell and
+   pixel domains stay `i32` by design.
 7. **PEDANTIC - dropped (2026-11-27, at `4166639`).** Full
    `clippy::pedantic` enforcement was considered and rejected: at
    `bd9788f` all 303 warnings are formatting, typography or opinion
@@ -337,7 +339,7 @@ reads a per-frame `FrameInput` from a `Platform` impl instead of
 platform statics; no `thread_local!` remains. Step 5
 (AUDIO-MESSAGE-PASSING) complete (`a17f852` last): the mixer is pure,
 game code queues `AudioCommand`s, back-channel via atomics. Step 7
-(PEDANTIC) was dropped at `4166639` (see step 7). The last open
-roadmap item is step 6 (DOMAIN-TYPES, `plans/DOMAIN-TYPES.md`, opened
-at `33f52c6`, scoped to D1 (`RoomId`) only at `ae8e248`; D2-D4
-parked).
+(PEDANTIC) was dropped at `4166639` (see step 7). Step 6
+(DOMAIN-TYPES) is complete: D1 (`RoomId`) landed at `900257f`, D2-D4
+parked at `ae8e248` (`plans/DOMAIN-TYPES.md`). The roadmap is fully
+resolved - no open items.

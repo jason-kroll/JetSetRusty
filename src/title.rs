@@ -1,12 +1,10 @@
 use crate::audio::{AudioCommand, MusicScore};
 use crate::common::{HEIGHT, Key, WIDTH};
 use crate::dispatch::{GamePhase, Pending, Screen, TitlePhase};
-use crate::game::{Game, GameMode};
+use crate::game::{Game, GameMode, THEBATHROOM};
 use crate::levels::level_item_count;
 use crate::robots::RobotsState;
 use crate::video::tile_2_pixel;
-
-const THEBATHROOM: i32 = 33;
 
 static TITLE_JSW: [i32; 100] = [
     100, 101, 102, 104, 105, 106, 108, 109, 110, 113, 114, 115, 117, 118, 119, 121, 122, 123, 133,

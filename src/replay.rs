@@ -35,7 +35,7 @@
 // lalt, ralt.
 
 use crate::audio::{SAMPLERATE, audio_output};
-use crate::common::{HEIGHT, Key, TICKRATE, WIDTH};
+use crate::common::{HEIGHT, Key, RoomId, TICKRATE, WIDTH};
 use crate::dispatch::{GamePhase, Screen};
 use crate::game::{Game, GameMode};
 use crate::misc::{Timer, VIDEO_COLOUR, timer_set};
@@ -55,7 +55,7 @@ struct Press {
 
 enum SetOp {
     ItemCount(i32),
-    Level(i32),
+    Level(RoomId),
     Mode(GameMode),
     Miner(i32, i32),
     Lives(i32),
@@ -119,7 +119,10 @@ fn parse_script(text: &str) -> Result<Script, String> {
                         val.parse::<i32>().map_err(|_| err("expected an integer"))?,
                     ),
                     "level" => {
-                        SetOp::Level(val.parse::<i32>().map_err(|_| err("expected an integer"))?)
+                        let n = val.parse::<i32>().map_err(|_| err("expected an integer"))?;
+                        SetOp::Level(
+                            RoomId::try_from_index(n).ok_or_else(|| err("level must be 0..=59"))?,
+                        )
                     }
                     "mode" => SetOp::Mode(match *val {
                         "normal" => GameMode::Normal,

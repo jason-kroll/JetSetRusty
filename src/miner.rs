@@ -13,7 +13,7 @@
 // through game as well.
 
 use crate::audio::AudioCommand;
-use crate::common::Key;
+use crate::common::{Key, RoomId};
 use crate::dispatch::{DiePhase, Pending, Screen};
 use crate::game::{Direction, Facing, Game, GameMode, Miner, NIGHTMAREROOM};
 use crate::levels::{LevelsFx, TileType};
@@ -141,7 +141,7 @@ impl MinerFx {
         *miner = self.store.clone();
     }
 
-    pub(crate) fn save(&mut self, miner: &Miner, level: i32) {
+    pub(crate) fn save(&mut self, miner: &Miner, level: RoomId) {
         // Deliberate copy: the respawn snapshot (explicit clone, see above).
         self.store = miner.clone();
         self.frame = if level == NIGHTMAREROOM { 8 } else { 0 };

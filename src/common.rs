@@ -5,6 +5,35 @@ pub(crate) const TICKRATE: i32 = 60;
 pub(crate) const WIDTH: i32 = 256;
 pub(crate) const HEIGHT: i32 = 192;
 
+// A room (level) index: ROOMS.md's `No.` column, 0..=59. Carrying the
+// bound in the type replaces the per-site `usize::try_from(level).expect("level 0..59")`
+// guards at the 60-entry tables (LEVEL_DATA, LEVEL_BORDER, ROBOT_START).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RoomId(u8);
+
+impl RoomId {
+    const MAX: u8 = 59;
+
+    /// Const constructor (for the room consts); panics in const eval if out of range.
+    pub(crate) const fn from_index(v: u8) -> Self {
+        assert!(v <= Self::MAX, "room index 0..=59");
+        RoomId(v)
+    }
+
+    /// Runtime constructor from a parsed/derived integer; None if outside 0..=59.
+    pub(crate) fn try_from_index(v: i32) -> Option<Self> {
+        match u8::try_from(v) {
+            Ok(b) if b <= Self::MAX => Some(RoomId(b)),
+            _ => None,
+        }
+    }
+
+    /// Array index into the 60-entry tables.
+    pub(crate) fn index(self) -> usize {
+        usize::from(self.0)
+    }
+}
+
 // Key codes enum. The discriminants mirror the C original's KEY enum
 // (reference/c-original/src/common.h) wherever the game can observe them,
 // because the SDL poll tables in platform.rs are indexed by these values:

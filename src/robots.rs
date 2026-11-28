@@ -11,7 +11,7 @@
 // Rust-private: no `#[repr(C)]`, no `#[no_mangle]` globals.
 
 use crate::audio::{AudioCommand, Sfx};
-use crate::common::WIDTH;
+use crate::common::{RoomId, WIDTH};
 use crate::game::{LIVES, MASTERBEDROOM, Miner};
 use crate::video::Video;
 
@@ -1372,7 +1372,7 @@ impl RobotsState {
     }
 
     // C: Robots_Init
-    pub(crate) fn init(&mut self, level: i32, maria_done: bool) {
+    pub(crate) fn init(&mut self, level: RoomId, maria_done: bool) {
         self.this = robots_for(level, maria_done);
     }
 
@@ -1394,8 +1394,8 @@ impl RobotsState {
     }
 }
 
-fn robots_for(level: i32, maria_done: bool) -> [Robot; 8] {
-    let mut robots = ROBOT_START[usize::try_from(level).expect("level 0..59")];
+fn robots_for(level: RoomId, maria_done: bool) -> [Robot; 8] {
+    let mut robots = ROBOT_START[level.index()];
     // Once Maria has been dealt with, the Master Bedroom robots (her two
     // colour layers) are gone.
     if level == MASTERBEDROOM && maria_done {
@@ -1588,7 +1588,7 @@ mod tests {
 
     #[test]
     fn robots_for_blanks_only_master_bedroom_slots_0_and_1() {
-        let master = usize::try_from(MASTERBEDROOM).expect("MASTERBEDROOM fits usize");
+        let master = MASTERBEDROOM.index();
         let original = ROBOT_START[master];
 
         // Maria mode: her two colour layers are blanked, the rest is verbatim.
@@ -1609,17 +1609,14 @@ mod tests {
 
         // Maria done but another room: nothing is blanked (room 33's slot 0
         // is a Left walker).
-        let other = robots_for(33, true);
-        assert_eq!(
-            other,
-            ROBOT_START[usize::try_from(33).expect("33 fits usize")]
-        );
+        let other = robots_for(RoomId::from_index(33), true);
+        assert_eq!(other, ROBOT_START[RoomId::from_index(33).index()]);
         assert_eq!(other[0].move_, Move::Left);
     }
 
     #[test]
     fn robots_for_returns_plain_room_rows_verbatim() {
-        let robots = robots_for(0, false);
+        let robots = robots_for(RoomId::from_index(0), false);
         assert_eq!(robots, ROBOT_START[0]);
         assert_eq!(robots[2].move_, Move::Down); // room 0 slot 2 is a real robot
     }

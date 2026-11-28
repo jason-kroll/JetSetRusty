@@ -1,4 +1,4 @@
-use crate::common::Key;
+use crate::common::{Key, RoomId};
 use crate::dispatch::Pending;
 use crate::game::{FIRSTLANDING, Game};
 
@@ -61,11 +61,11 @@ impl Game {
     }
 
     pub(crate) fn cheat_level_select(&mut self) {
-        let mut level: i32 = 0;
-
+        // Matched key position, 1..=30 (0 = none held).
+        let mut base: u8 = 0;
         for (i, &key) in LEVEL_KEYS.iter().enumerate() {
             if self.input.is_held(key) {
-                level = i32::try_from(i + 1).expect("LEVEL_KEYS index fits i32");
+                base = u8::try_from(i + 1).expect("LEVEL_KEYS index fits u8");
                 break;
             }
         }
@@ -75,20 +75,22 @@ impl Game {
             return;
         }
 
-        if level == 0 {
+        if base == 0 {
             return;
         }
 
-        if self.input.is_held(Key::LShift) || self.input.is_held(Key::RShift) {
-            level += 30;
-        }
-
-        level -= 1;
-        if level == self.level {
+        // Shift adds 30 (rooms 31..60); the 0-based room is one less.
+        let n = (if self.input.is_held(Key::LShift) || self.input.is_held(Key::RShift) {
+            base + 30
+        } else {
+            base
+        }) - 1;
+        let target = RoomId::from_index(n);
+        if target == self.level {
             return;
         }
 
-        self.level = level;
+        self.level = target;
 
         self.dispatch.queue_pending(Pending::ReinitRoom);
     }

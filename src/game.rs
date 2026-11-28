@@ -4,7 +4,7 @@ use crate::misc::Timer;
 use crate::rng::GlibcRand;
 use crate::video::Video;
 
-use crate::common::{Key, TICKRATE, WIDTH};
+use crate::common::{Key, RoomId, TICKRATE, WIDTH};
 
 use crate::cheat::CheatHandler;
 use crate::codes::CodesState;
@@ -23,17 +23,17 @@ use crate::title::TitleFx;
 pub(crate) const LIVES: usize = (18 * 8 + 4) * WIDTH as usize + 4;
 pub(crate) const STATUS: usize = 21 * 8 + 4;
 
-// Level constants
-pub(crate) const THEDRIVE: i32 = 4;
-pub(crate) const QUIRKAFLEEG: i32 = 16;
-pub(crate) const ONTHEROOF: i32 = 18;
-pub(crate) const COLDSTORE: i32 = 25;
-pub(crate) const FIRSTLANDING: i32 = 28;
-pub(crate) const NIGHTMAREROOM: i32 = 29;
-pub(crate) const SWIMMINGPOOL: i32 = 31;
-pub(crate) const THEBATHROOM: i32 = 33;
-pub(crate) const MASTERBEDROOM: i32 = 35;
-pub(crate) const THEBEACH: i32 = 57;
+// Level constants (ROOMS.md's 0-based room indices, as RoomId)
+pub(crate) const THEDRIVE: RoomId = RoomId::from_index(4);
+pub(crate) const QUIRKAFLEEG: RoomId = RoomId::from_index(16);
+pub(crate) const ONTHEROOF: RoomId = RoomId::from_index(18);
+pub(crate) const COLDSTORE: RoomId = RoomId::from_index(25);
+pub(crate) const FIRSTLANDING: RoomId = RoomId::from_index(28);
+pub(crate) const NIGHTMAREROOM: RoomId = RoomId::from_index(29);
+pub(crate) const SWIMMINGPOOL: RoomId = RoomId::from_index(31);
+pub(crate) const THEBATHROOM: RoomId = RoomId::from_index(33);
+pub(crate) const MASTERBEDROOM: RoomId = RoomId::from_index(35);
+pub(crate) const THEBEACH: RoomId = RoomId::from_index(57);
 
 // life ink colors for drawing lives
 const LIFE_INK: [u8; 7] = [0x2, 0x4, 0x6, 0x1, 0x3, 0x5, 0x7];
@@ -113,7 +113,7 @@ pub(crate) struct Game {
     pub(crate) dispatch: Dispatch,
     // Scalar game flow (Phase 4a): plain types, same widths as the old
     // atomics; initial values reproduce the old global initializer.
-    pub(crate) level: i32,
+    pub(crate) level: RoomId,
     pub(crate) mode: GameMode,
     pub(crate) lives: i32,
     pub(crate) item_count: i32,
@@ -189,7 +189,7 @@ impl Game {
             rng,
             // The boot queue: the queued loader enter is what starts the game.
             dispatch: Dispatch::new(),
-            level: 0,
+            level: RoomId::from_index(0), // C initial gameLevel = 0
             mode: GameMode::Normal,
             lives: 7,
             item_count: 0,
@@ -317,10 +317,8 @@ impl Game {
         self.robots.init(self.level, self.mode == GameMode::Maria);
         self.rope.init(self.level);
 
-        let current_level = self.level;
-
         // self.video.set_border(levelBorder[gameLevel])
-        let border_value = LEVEL_BORDER[usize::try_from(current_level).expect("level 0..59")];
+        let border_value = LEVEL_BORDER[self.level.index()];
         self.video
             .set_border(u8::try_from(border_value).expect("border palette index"));
 
@@ -384,8 +382,7 @@ impl Game {
             // colour. (The condition was inverted, so it never fired in normal play.)
             if !self.cheat_enabled {
                 self.game_draw_status();
-                let level = self.level;
-                let border_value = LEVEL_BORDER[usize::try_from(level).expect("level 0..59")];
+                let border_value = LEVEL_BORDER[self.level.index()];
                 self.video
                     .set_border(u8::try_from(border_value).expect("border palette index"));
             }
@@ -540,10 +537,8 @@ impl Game {
 
             // game_draw_status(); self.video.set_border(levelBorder[gameLevel])
             self.game_draw_status();
-            let level = self.level;
             self.video.set_border(
-                u8::try_from(LEVEL_BORDER[usize::try_from(level).expect("level 0..59")])
-                    .expect("border palette index"),
+                u8::try_from(LEVEL_BORDER[self.level.index()]).expect("border palette index"),
             );
         }
 
@@ -555,13 +550,14 @@ impl Game {
     }
 
     pub(crate) fn game_change_level(&mut self, dir: Direction) {
-        // int level = level_dir(dir)
-        let level = level_dir(self.level, dir);
+        // int level = level_dir(dir) - the raw map cell (i32; 0 is the "no exit"
+        // sentinel, which collides with valid room 0 - see LevelData.map).
+        let target = room_from_map_cell(level_dir(self.level, dir));
 
         // Special case for R_ABOVE from THEDRIVE or FIRSTLANDING
         if dir == Direction::Above
-            && ((level == THEDRIVE && self.miner.x > 22 && self.miner.x < 32)
-                || (level == FIRSTLANDING && self.miner.x > 182))
+            && ((target == THEDRIVE && self.miner.x > 22 && self.miner.x < 32)
+                || (target == FIRSTLANDING && self.miner.x > 182))
         {
             // minerWilly.air = 2; return
             self.miner.air = 2;
@@ -569,7 +565,7 @@ impl Game {
         }
 
         // gameLevel = level
-        self.level = level;
+        self.level = target;
 
         // Update minerWilly based on direction
         match dir {
@@ -833,6 +829,14 @@ impl Game {
     }
 }
 
+/// Re-wrap a `LevelData.map` exit cell as a `RoomId`. The cells are
+/// data-guaranteed rooms (0..=59); 0 doubles as the "no exit" sentinel,
+/// which collides with valid room 0 - documented on `LevelData.map`.
+/// `from_index` re-asserts the bound, which never fires on the data.
+fn room_from_map_cell(cell: i32) -> RoomId {
+    RoomId::from_index(u8::try_from(cell).expect("map cell fits u8"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -863,7 +867,7 @@ mod tests {
         let above = Direction::Above;
 
         // Set current room + Willy's x (tile kept consistent).
-        let setup = |world: &mut Game, level: i32, x: i32| {
+        let setup = |world: &mut Game, level: RoomId, x: i32| {
             world.level = level;
             world.miner.x = x;
             world.miner.y = 104;
@@ -875,30 +879,30 @@ mod tests {
         };
 
         // Guarded: entering The Drive from below with 22 < x < 32 is blocked.
-        setup(&mut world, 45, 25);
+        setup(&mut world, RoomId::from_index(45), 25);
         change(&mut world, above);
-        assert_eq!(world.level, 45);
+        assert_eq!(world.level, RoomId::from_index(45));
         assert_eq!(world.miner.air, 2);
 
         // Guarded: entering First Landing from below with x > 182 is blocked.
-        setup(&mut world, 22, 200);
+        setup(&mut world, RoomId::from_index(22), 200);
         change(&mut world, above);
-        assert_eq!(world.level, 22);
+        assert_eq!(world.level, RoomId::from_index(22));
         assert_eq!(world.miner.air, 2);
 
         // Boundaries are strict: x == 22 and x == 182 are NOT blocked.
-        setup(&mut world, 45, 22);
+        setup(&mut world, RoomId::from_index(45), 22);
         change(&mut world, above);
         assert_eq!(world.level, THEDRIVE); // 4
         assert_eq!(world.miner.y, 104); // Above branch repositions
 
-        setup(&mut world, 22, 182);
+        setup(&mut world, RoomId::from_index(22), 182);
         change(&mut world, above);
         assert_eq!(world.level, FIRSTLANDING); // 28
 
         // Unguarded plain Above transition: First Landing (28) -> Top Landing (34).
-        setup(&mut world, 28, 40);
+        setup(&mut world, RoomId::from_index(28), 40);
         change(&mut world, above);
-        assert_eq!(world.level, 34);
+        assert_eq!(world.level, RoomId::from_index(34));
     }
 }

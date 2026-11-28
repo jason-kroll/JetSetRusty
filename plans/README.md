@@ -11,11 +11,7 @@ Read it first when judging whether a proposed change is worth making.
 
 ## Open
 
-| Document | State |
-|---|---|
-| [DOMAIN-TYPES.md](DOMAIN-TYPES.md) | **Open** (roadmap step 6, written at `bd9788f`): newtypes/enums for rooms (`RoomId`), palette indices (`PaletteIndex`), audio `Note`/`Pan` and tile slots (`TileSlot`); tile-cell and pixel domains deferred with rationale. Scoped to D1 (`RoomId`) only; D2-D4 parked with rationale. Phase D1 + docs (D5). |
-
-New work (for example deeper per-room golden coverage beyond the
+None. New work (for example deeper per-room golden coverage beyond the
 left-edge sweeps) needs a new plan document, not the reopening of a
 COMPLETE one.
 
@@ -23,6 +19,7 @@ COMPLETE one.
 
 | Document | What it did |
 |---|---|
+| [DOMAIN-TYPES.md](DOMAIN-TYPES.md) | Roadmap step 6: `RoomId` newtype (u8, 0..=59) for `Game.level`, the room consts and the 60-entry table indexing, delivered as D1 at `900257f` (seven `level 0..59` expects fell; `.expect(` 110->103, `try_from(` 84->79). D2-D4 (PaletteIndex, Note/Pan, TileSlot) parked at `ae8e248` with rationale; tile-cell/pixel domains stay `i32` by design. |
 | [AUDIO-MESSAGE-PASSING.md](AUDIO-MESSAGE-PASSING.md) | Roadmap step 5: pure `Mixer` driven by `AudioCommand`s queued on `Game` (drained at dispatch step boundaries and before back-channel reads), back-channel via `MUSIC_PLAYING`/`MUSIC_CLOCK` atomics; the only `Mutex` left is the mixer's. Phases A1-A2, `a17f852` last, docs in the final commit. |
 | [PLATFORM-SEAM.md](PLATFORM-SEAM.md) | Roadmap step 4: `Platform` trait with `SdlPlatform` (game_main.rs) and `ReplayPlatform` (replay.rs); game code reads a per-frame `FrameInput` (platform.rs) instead of `game_main` statics; no `thread_local!` left. Phases P1-P3, `3a8a3ff` last, docs in the final commit. |
 | [METHODS.md](METHODS.md) | Roadmap step 3: converted the free fns taking `&mut Game` into methods on the owning types (`impl Game` orchestrators, `impl RobotsState`/`RopeState`/`LevelsFx`/... module methods; dispatch `run_*` stay free per Rule C), phases M1-M6, `bdff85a` last, docs in the final commit. |

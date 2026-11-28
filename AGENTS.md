@@ -138,6 +138,8 @@ Deliberate deviations *beyond* upstream (not ports of any commit): the `--window
 
 `CONVENTIONS.md` asks for code to pass `cargo clippy --all-targets --locked -- -D warnings`, which is exactly what CI runs (`--locked` keeps the committed `Cargo.lock` pin honoured locally too, so a bare clippy cannot quietly update it); the crate has been clean under that since `f807297`. There are no `static mut`s left, but if one ever reappears, beware `cargo clippy --fix`: its `deref_addrof` suggestion rewrites the `&mut *(&raw mut STATIC)` workaround into `&mut STATIC`, which the deny-by-default `static_mut_refs` lint rejects and breaks the build (`4e36bf1`).
 
+The full `clippy::pedantic` group is deliberately not enforced (roadmap step 7, dropped at `4166639`): the curated deny-list below plus `-D warnings` covers the crate's real hazard classes, and blanket pedantic would tax deliberate design. Don't re-propose it without new evidence.
+
 The crate is a bin crate (tests drive it via `CARGO_BIN_EXE_jetsetrusty`), so no item is reachable outside it: everything in `src/` is `pub(crate)`, enforced by `[lints.rust] unreachable_pub = "deny"` in `Cargo.toml` (`f219d8a`). The lint covers items but not `pub` fields, so a visibility sweep must also grep for leftover `pub ` — see `plans/PUB-VISIBILITY-SWEEP.md`.
 
 Silent `as` casts are denied too: `[lints.clippy]` in `Cargo.toml` denies `cast_lossless`, `cast_possible_truncation`, `cast_possible_wrap`, and `cast_sign_loss`, so every remaining `as` in `src/` is a deliberate, lint-invisible stay (const-eval on literals, enum discriminant pins, masked lossless narrowing) — see `plans/NARROW-TYPES-RESIDUAL.md`. Bare `.unwrap()` is denied the same way (`unwrap_used = "deny"`): locks are taken with `.lock().expect("<mutex> lock poisoned")` and every other fallible call uses `.expect()` naming the invariant — see `plans/LOCK-EXPECT-MESSAGES.md`. The crate still has zero `#[allow]`/`#[expect]` attributes; fix casts by retyping, never by suppressing.
@@ -168,7 +170,7 @@ valgrind --error-exitcode=1 ./target/debug/jetsetrusty 2>&1 | head -40
 
 ## Plans and history
 
-`plans/README.md` is the index. Every plan there is delivered history except the one open decision: DOMAIN-TYPES (roadmap step 6), scoped to phase D1 (`RoomId`) only, D2-D4 parked (OWNED-GAME-STATE itself is complete through Phase 8, `eb6f789`). Each plan file carries a status banner under its title and a `## Status` section with its commit list, so a COMPLETE plan must not be re-executed; new work gets a new plan document. `plans/TARGET-ARCHITECTURE.md` defines what "idiomatic Rust" means for this codebase and is the yardstick for judging whether a proposed refactor is worth making.
+`plans/README.md` is the index. Every plan there is delivered history; no plan is currently open (DOMAIN-TYPES, roadmap step 6, is complete: D1 `RoomId` at `900257f`, D2-D4 parked at `ae8e248`; OWNED-GAME-STATE itself is complete through Phase 8, `eb6f789`). Each plan file carries a status banner under its title and a `## Status` section with its commit list, so a COMPLETE plan must not be re-executed; new work gets a new plan document. `plans/TARGET-ARCHITECTURE.md` defines what "idiomatic Rust" means for this codebase and is the yardstick for judging whether a proposed refactor is worth making.
 
 ## Commit messages and provenance
 

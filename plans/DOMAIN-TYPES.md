@@ -1,11 +1,12 @@
 # PLAN: domain types (DOMAIN-TYPES)
 
-> **OPEN - roadmap step 6 of TARGET-ARCHITECTURE.md.** Written at
-> `bd9788f` from a fresh-eyes reviewer assessment of that commit, then
-> revised per a second reviewer pass. Continues the NARROW-TYPES plans
-> (NARROW-TYPES-AT-BOUNDARIES and NARROW-TYPES-RESIDUAL, both COMPLETE
-> - history only). Scoped to phase D1 only (D2-D4 parked, see *Scope
-> decision*); the commit list lands in *Status* as D1 completes.
+> **COMPLETE (D1) - roadmap step 6 of TARGET-ARCHITECTURE.md.** Written at
+> `bd9788f` from a fresh-eyes reviewer assessment, revised per reviewer
+> passes, shrunk to D1-only at `ae8e248` (see *Scope decision*), D1
+> delivered at `900257f`, docs at the final commit. Continues the
+> NARROW-TYPES plans (NARROW-TYPES-AT-BOUNDARIES and
+> NARROW-TYPES-RESIDUAL, both COMPLETE - history only). D2-D4 are parked,
+> not delivered.
 
 Task: give the domain values that are still raw `i32`/`u8` real types -
 newtypes and enums for rooms, palette indices, audio notes/pan and tile
@@ -203,11 +204,11 @@ Only **D1** and **D5** execute; D2-D4 are parked (see *Scope decision*).
 
 | phase | scope | shape |
 |---|---|---|
-| D1 | `RoomId` | common.rs (or game.rs) newtype + consts; `Game.level`, room consts, `LEVEL_BORDER`/`LEVEL_DATA`/`ROBOT_START` indexing, cheat select, replay `set level`, `level_dir`; miner.rs:144-148 and rope.rs:283-284 convert; the 7 level expects fall; `map` stays `i32` with a documented sentinel and a `debug_assert` re-wrap in `game_change_level` |
+| D1 - DONE `900257f` | `RoomId` | common.rs (or game.rs) newtype + consts; `Game.level`, room consts, `LEVEL_BORDER`/`LEVEL_DATA`/`ROBOT_START` indexing, cheat select, replay `set level`, `level_dir`; miner.rs:144-148 and rope.rs:283-284 convert; the 7 level expects fall; `map` stays `i32` with a documented sentinel and a `debug_assert`-style re-wrap in `game_change_level` (`room_from_map_cell`) |
 | D2 - PARKED | `PaletteIndex` | parked: worst churn ratio + unacknowledged masking change on the nibble-decode path (`levels.rs:4986` vs `:5072`) |
 | D3 - PARKED | `Note` + `Pan` | parked: data-guaranteed bounds, panics only relocate to constructors |
 | D4 - PARKED | `TileSlot` | parked: removes 1 expect for a DSL retype already compile-time-validated |
-| D5 | docs | AGENTS.md module table, TARGET-ARCHITECTURE step 6 + yardstick refresh, plans/README, ROOMS.md, this plan's Status; also repair the stale lines listed below |
+| D5 - this commit | docs | AGENTS.md module table, TARGET-ARCHITECTURE step 6 + yardstick refresh, plans/README, ROOMS.md, this plan's Status; also repair the stale lines listed below |
 
 D5 also repairs the doc staleness the reviewer flagged at `bd9788f`:
 `TARGET-ARCHITECTURE.md:189` ("24 scenarios" is the test-fn count; 73
@@ -249,10 +250,28 @@ mark "as of audit"), and `ROOMS.md:23` (`GAME_STATE.level` ->
 
 ## Status
 
-OPEN at `ae8e248`, scoped to **D1 only** (D2-D4 parked per the *Scope
-decision*). No phase commits yet. D1 lands here as one gated
-(fmt/clippy/test/build, goldens byte-identical), reviewer-checked
-commit with the metric counts in the body.
+COMPLETE at `900257f` (D1) + this docs commit (D5). D2-D4 parked per the
+*Scope decision* at `ae8e248`.
+
+- D1 `900257f`: `RoomId` newtype (common.rs) for `Game.level`, the room
+  consts and the 60-entry table indexing; `level_dir`,
+  `LevelsFx::init`/`erase_item`, `RobotsState::init`/`robots_for`,
+  `RopeState::draw`/`init`, `MinerFx::save` take `RoomId`;
+  `cheat_level_select` does its arithmetic in `u8`; replay `set level`
+  validates `0..=59` at parse time; `title.rs` drops its duplicate
+  `THEBATHROOM` const. Gates green (fmt/clippy/test/build, goldens
+  byte-identical, 24 passed). Metrics: `.expect(` 110 -> 103,
+  `try_from(` 84 -> 79; the seven `expect("level 0..59")` are gone.
+  reviewer-d1 ACCEPT-with-nits (nits are D5/cosmetic items).
+- D5 (this commit): docs only - this Status, plans/README, TARGET-
+  ARCHITECTURE step 6 + Status + yardstick/trend refresh, ROOMS.md:23,
+  AGENTS.md plan-index line, and the stale-line repairs listed above.
+
+Parked nits to pick up only if someone revives D2-D4 or does a cosmetic
+pass: `video.rs:203 draw_miner(.., level: i32)` is a sprite attr-split
+shift, not a room (rename to `attr_split`); `levels.rs:62-64` DSL bullet
+overstates a coded no-exit guard (the sentinel is empirical, walled
+edges - see `LevelData.map`).
 
 Roadmap note: step 7 (PEDANTIC) was dropped at `4166639` - full
 `clippy::pedantic` enforcement buys no correctness over the curated

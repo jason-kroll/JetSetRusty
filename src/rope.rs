@@ -1,5 +1,5 @@
 // Port of rope.c — the rope swing physics and rendering.
-use crate::common::WIDTH;
+use crate::common::{RoomId, WIDTH};
 use crate::game::{
     COLDSTORE, Direction, Facing, Miner, ONTHEROOF, QUIRKAFLEEG, SWIMMINGPOOL, THEBEACH,
 };
@@ -207,7 +207,7 @@ impl RopeState {
         miner: &mut Miner,
         willy_rope: &mut i32,
         video: &mut Video,
-        level: i32,
+        level: RoomId,
     ) {
         if !self.active {
             return;
@@ -298,7 +298,7 @@ impl RopeState {
 
 // C: Rope_Init
 impl RopeState {
-    pub(crate) fn init(&mut self, level: i32) {
+    pub(crate) fn init(&mut self, level: RoomId) {
         let (x, ink) = match level {
             QUIRKAFLEEG => (16, 6),
             ONTHEROOF => (16, 4),
