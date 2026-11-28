@@ -129,6 +129,50 @@ build fails.
 
 ![JetSet Willy level 1](images/JetSetWilly-Level1.png)
 
+## Development
+
+Originally this project began as a fun way to revisit C and get some porting
+experience into Rust. Quickly this got tedious, because there were so very many
+functions and the "strangler fig" pattern is a bit of "busy work". So I started
+using LLMs to translate one function at a time, which of course I'd have to
+tinker with and "push back on" and all the rest of it. Eventually the LLMs got
+good enough to do more than one function at a time; then they could do a whole
+file at the time. Etc. But I still think they're kind of spinning and not
+necessarily accomplishing anything of value.
+
+So, it's gotten to where I've just been experimenting with LLMs and their
+harnesses and seeing how they work and what they can do, just getting a sense
+for working with them, testing out different models, different settings, etc.
+
+I thought I'd write down what I've settled on so far for a "work" pattern.
+Suppose I'm experimenting with two different harnesses, Pi and Vibe:
+- Set up three git workspaces (from a clean main branch):
+  - ```sh
+    git switch -c human
+    git worktree add ../JetSetRusty-pi -b pi main
+    git worktree add ../JetSetRusty-vibe -b vibe main
+    ```
+
+This way you get three separate directories for the agents (and the human!) to
+work in without stepping on each other's toes:
+  * ~/<dir>/JetSetRusty        human
+  * ~/<dir>/JetSetRusty-pi     pi
+  * ~/<dir>/JetSetRusty-vibe   vibe
+
+Then you can look at the different changes from the agents like so:
+```sh
+git diff main...pi
+git diff main...vibe
+```
+
+You can pull in change from the LLM branches:
+```sh
+git merge pi
+git merge vibe
+```
+
+And so on... and all the rest of it.
+
 ## The original C
 
 The C implementation this was ported from is kept, buildable, in
