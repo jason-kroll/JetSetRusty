@@ -5,7 +5,7 @@
 This is not a plan. It's the destination that the plans in `plans/` are
 steps toward. It defines "idiomatic" concretely enough to measure, so a
 refactor can be judged by whether it moves the code closer, not by
-taste. Baseline numbers were measured at `b76a605`.
+taste. Baseline numbers were measured at `c775291`.
 
 The project is a case study. The aim is a codebase that a Rust reviewer
 would call exemplary, reached from a faithful C transliteration by
@@ -180,7 +180,7 @@ OWNED-GAME-STATE, *Answering the earlier rejection*).
   in AGENTS.md (pacer, GUI-key swallowing, dev flags) stay. Nothing
   new.
 
-## Yardsticks (measured at `b76a605`)
+## Yardsticks (measured at `c775291`)
 
 Hard gates, kept true at every commit:
 
@@ -195,14 +195,14 @@ Target yardsticks. These move toward their goal plan by plan:
 
 | yardstick | today | target |
 |---|---|---|
-| `clippy::pedantic` (whole group) | 82 at `df8b903` (the 221 `unreadable_literal` sites were digit-grouped at `5e1010a`) | deliberately not enforced - see roadmap step 7 (dropped) |
-| files with mutable statics / `thread_local!`s for state | 0 `thread_local!` in `src/` (since `e0030ad`); the only mutable process statics are audio.rs's `MIXER` Mutex + `MUSIC_PLAYING`/`MUSIC_CLOCK` atomics | 0 outside the platform shell; the audio back-channel atomics in one module |
-| `GAME_STATE` | gone (deleted in Phase 5, `5b905dd`; was 17 atomics + 4 mutexes at `195c4cc`, 15 at `b76a605` after Phase 1 dissolved `input`/`audio_pan_x`) | gone |
+| `clippy::pedantic` (whole group) | 82 after `655d128` digit-grouped the 221 `unreadable_literal` sites | deliberately not enforced - see roadmap step 7 (dropped) |
+| files with mutable statics / `thread_local!`s for state | 0 `thread_local!` in `src/` (since `833ad6f`); the only mutable process statics are audio.rs's `MIXER` Mutex + `MUSIC_PLAYING`/`MUSIC_CLOCK` atomics | 0 outside the platform shell; the audio back-channel atomics in one module |
+| `GAME_STATE` | gone (deleted in `2bdb2fb`; was 17 atomics + 4 mutexes at `b1cc225`, then 15 after `c775291` removed `input` and `audio_pan_x`) | gone |
 | `Mutex` shared with the audio thread | 1 (`MIXER`, audio.rs) | kept at 1 by design: the SDL audio callback owns the mixer; game code only ever locks it for one batch-apply drain per step, never across a render (step 5) |
-| `REPLAY_MODE`-style mode flags in game code | yes | 0 (platform trait) |
+| `REPLAY_MODE`-style mode flags in game code | 0 | 0 (platform trait) |
 
 Trend metrics. These have no exact target, but they should fall as
-types and methods take over (refreshed at `900257f`):
+types and methods take over (refreshed at `3f147ea`):
 
 | metric | today |
 |---|---|
@@ -211,20 +211,20 @@ types and methods take over (refreshed at `900257f`):
 | `.expect(` calls | 103 |
 | `try_from` calls | 79 |
 
-**About the pedantic count (decision record):** at `bd9788f` the
+**About the pedantic count (decision record):** at `dab187e` the
 `clippy::pedantic` group reports 303 warnings: 221
 `clippy::unreadable_literal` (the audio frequency table in audio.rs,
 the glibc RNG constants and vectors in rng.rs, two FNV literals in
 replay.rs), 43 `doc_markdown`, and ~39 one-line idiom fixes.
 
-- **(2026-11-26, executed at `5e1010a`):** digit-group the 221
+- **(2026-11-26, executed at `655d128`):** digit-group the 221
   `unreadable_literal` sites (`0x0018_4cbb`) rather than exempt the
   lint. Done as a standalone mechanical cleanup (clippy-suggestion-
   driven: 128 audio.rs `FREQUENCY_TABLE`, 91 rng.rs, 2 replay.rs FNV),
   not as part of enforcing pedantic; the goldens and rng unit vectors
-  pin every value, so it was zero-risk. `df8b903` applied the rustfmt
-  rewrap of the 7 over-width rng.rs vector lines.
-- **(2026-11-27, at `4166639`): drop full pedantic enforcement (roadmap
+  pin every value, so it was zero-risk. The same commit includes the
+  rustfmt rewrap of the over-width rng.rs vector lines.
+- **(2026-11-27, at `1a80e19`): drop full pedantic enforcement (roadmap
   step 7).** Re-measured, 0 of the 303 catch bugs - the crate's real
   hazard classes (casts, `unwrap`, pub leaks) are already denied in
   `Cargo.toml` and gated by `-D warnings`; the rest is formatting,
@@ -241,23 +241,17 @@ The order is chosen because each step makes the next one easier.
 Ownership comes first, because the seams and the types need an owner
 to attach to.
 
-1. **OWNED-GAME-STATE Part 1 (Phases 1-6) - done.** `GAME_STATE`
-   became an owned `Game` and is deleted (`64511b7`, `e55b480`,
-   `31c7977`, `e754746`, `d6ad51b`, `41d4504`, `3072402`, `fcc9a34`,
-   `5b905dd`, `d369e20`); `Game` owns every field.
-   The plan's
-   free-function-with-`game`-parameter style is a deliberate
-   *waypoint*: mechanical, small and verified. Converting
-   `fn f(game: &mut Game)` into `impl Game { fn f(&mut self) }` later
-   is a near-trivial rename.
-2. **OWNED-GAME-STATE Part 2 (Phases 7-8) - done.** The per-module
-   thread-locals and the video buffer are folded into `Game`
-   (`84a6bb1`, `de61fb4`, `1dc6b41`, `79a105f`, `eb6f789`): every
-   game-state thread-local lives on `Game` now; `thread_local!`
-   remains only in the platform shell (game_main.rs) and the only
-   `Mutex` is `AUDIO_STATE`.
+1. **OWNED-GAME-STATE Part 1 - done.** `GAME_STATE` became an owned
+   `Game` and was deleted. The current history records this in
+   `c775291`, `536f580`, `41ef604`, `f96fae9`, and `2bdb2fb`: first
+   input and pan became arguments, then the RNG, dispatch, game-flow
+   state, clocks, and Willy moved into `Game`.
+2. **OWNED-GAME-STATE Part 2 - done.** `e322bb8` moved the remaining
+   subsystem state into `Game`, and `61fc5ce` added the level and video
+   state. Every game-state thread-local is gone; the only `Mutex` is
+   audio's `MIXER`.
 3. **METHODS - done.** Behaviour moved onto owning types, module by
-   module (plans/METHODS.md, phases M1-M6, `bdff85a` last): `impl Game`
+   module (plans/METHODS.md, completed by `566b77a`): `impl Game`
    for the orchestrators (game.rs, miner.rs, and the screen handlers),
    `impl RobotsState`/`RopeState`/`LevelsFx`/fx-struct methods for the
    module state, dispatch `run_*` kept free (Rule C), pure leaves kept
@@ -265,8 +259,8 @@ to attach to.
    dispatch.rs; `game_frame` is `Game::frame`. Borrows narrowed at each
    leaf (principles 2-3).
 4. **PLATFORM-SEAM - done.** The `Platform` trait with
-   `SdlPlatform`/`ReplayPlatform` (plans/PLATFORM-SEAM.md, phases P1-P3,
-   `3a8a3ff` last). Game code reads a per-frame `FrameInput` snapshot
+   `SdlPlatform`/`ReplayPlatform` (plans/PLATFORM-SEAM.md, completed by
+   `f6ece17`). Game code reads a per-frame `FrameInput` snapshot
    (one-shot events + held keys + joystick) stored on `Game` during
    `Game::frame`; `REPLAY_MODE`, `REPLAY_HELD`, `EVENT_PUMP`,
    `GAME_RUNNING` and the other thread-locals are gone - no
@@ -276,7 +270,7 @@ to attach to.
    within-frame-ordering-only delta noted in AGENTS.md's deviations.
 5. **AUDIO-MESSAGE-PASSING - done.** The `Mixer` is pure and receives
    `AudioCommand`s queued on `Game` (plans/AUDIO-MESSAGE-PASSING.md,
-   phases A1-A2, `a17f852` last); the back-channel is the
+   implemented in `bba751e` and `dab187e`); the back-channel is the
    `MUSIC_PLAYING`/`MUSIC_CLOCK` atomics. Golden-safety came from
    draining the queue at every dispatch step boundary and before each
    back-channel read, which reproduces the old synchronous apply for
@@ -307,15 +301,15 @@ to attach to.
      mid-step. Draining only before rendering would diverge the
      goldens in both cases. loader.rs:60 is safe: its read is at
      least one frame after loader.rs:102's write.
-6. **DOMAIN-TYPES - complete (D1) at `900257f`.** Newtypes/enums for the
-   domain values. D1 (`RoomId`, 0..=59) landed at `900257f`: the seven
-   `level 0..59` expects fell (`.expect(` 110->103, `try_from(` 84->79).
-   D2-D4 (`PaletteIndex`, `Note`/`Pan`, `TileSlot`) parked at `ae8e248`
+6. **DOMAIN-TYPES - complete (D1) at `3f147ea`.** D1 (`RoomId`, 0..=59)
+   removed the seven `level 0..59` expects (`.expect(` 110->103,
+   `try_from(` 84->79). D2-D4 (`PaletteIndex`, `Note`/`Pan`, `TileSlot`)
+   parked at `1a80e19`
    (see `plans/DOMAIN-TYPES.md`, *Scope decision*); the tile-cell and
    pixel domains stay `i32` by design.
-7. **PEDANTIC - dropped (2026-11-27, at `4166639`).** Full
+7. **PEDANTIC - dropped (2026-11-27, at `1a80e19`).** Full
    `clippy::pedantic` enforcement was considered and rejected: at
-   `bd9788f` all 303 warnings are formatting, typography or opinion
+   `dab187e` all 303 warnings are formatting, typography or opinion
    with no correctness delta over the curated deny-list, and enforcing
    the group would tax deliberate design (see the decision record
    above). The one keeper - digit-grouping the 221
@@ -329,18 +323,10 @@ per AGENTS.md.
 
 ## Status
 
-Steps done: OWNED-GAME-STATE complete (Phases 1-8, `eb6f789` last) —
-`GAME_STATE` is gone, the owned `Game` holds everything including the
-video buffer, and the post-Phase-1 checkpoint is resolved (this
-roadmap's step 1), decision recorded 2026-11-26. Step 3 (METHODS)
-complete (`bdff85a` last): free fns taking `&mut Game` are gone except
-dispatch.rs's `run_*`; behaviour lives on `impl Game` and the module
-fx types. Step 4 (PLATFORM-SEAM) complete (`3a8a3ff` last): game code
-reads a per-frame `FrameInput` from a `Platform` impl instead of
-platform statics; no `thread_local!` remains. Step 5
-(AUDIO-MESSAGE-PASSING) complete (`a17f852` last): the mixer is pure,
-game code queues `AudioCommand`s, back-channel via atomics. Step 7
-(PEDANTIC) was dropped at `4166639` (see step 7). Step 6
-(DOMAIN-TYPES) is complete: D1 (`RoomId`) landed at `900257f`, D2-D4
-parked at `ae8e248` (`plans/DOMAIN-TYPES.md`). The roadmap is fully
-resolved - no open items.
+All steps are resolved. `61fc5ce` completed the owned `Game` world,
+`566b77a` completed the method conversion, `f6ece17` completed the
+platform separation, and `dab187e` completed queued audio commands.
+`3f147ea` delivered the only retained domain-type change, `RoomId`.
+`1a80e19` records both the parked domain-type candidates and the
+decision not to enforce blanket pedantic lints. No roadmap items remain
+open.

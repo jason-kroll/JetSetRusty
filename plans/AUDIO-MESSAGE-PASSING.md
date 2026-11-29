@@ -1,8 +1,8 @@
 # PLAN: audio message passing (AUDIO-MESSAGE-PASSING)
 
-> **COMPLETE — roadmap step 5 of TARGET-ARCHITECTURE.md.** Written at
-> `81bdb9f`, reviewed at `bfbca59`; delivered in phases A1-A3, listed
-> in *Status*.
+> **COMPLETE — roadmap step 5 of TARGET-ARCHITECTURE.md.** Designed after
+> the platform separation and reviewed before implementation. The two
+> implementation commits are listed in *Status*.
 
 Task: make the mixer a pure struct that receives `AudioCommand`s, and
 publish the back-channel (`music_playing`, `music_clock`) through atomics,
@@ -107,17 +107,15 @@ game side:
 
 ## Status
 
-COMPLETE at `a17f852` (A2) + this docs commit. Phase commits, each gated
-(fmt/clippy/test/build, goldens byte-identical) and reviewer-checked:
+The current history records the implementation in two commits:
 
-- A1 `6c3ecf9`: audio.rs — pure `Mixer` + `AudioCommand` + `apply` +
-  `MUSIC_PLAYING`/`MUSIC_CLOCK` atomics; free fns kept as wrappers.
-  reviewer-a1 ACCEPT.
-- A2 `a17f852` (+ visibility nit `8e136bd`): Game-side command queue,
-  step-boundary drains in `Game::frame`, drain-before-read back-channel,
-  all call sites converted; old free fns deleted; `audio_init` folded
-  into `Mixer::new`. reviewer-a2 ACCEPT, nit applied.
-- A3 (this commit): docs only.
+- `bba751e` encapsulated mixing in `Mixer` and defined `AudioCommand`.
+- `dab187e` added the Game-side queue, step-boundary drains, and
+  drain-before-read back-channel, with the final documentation.
+
+Both changes passed fmt, clippy, tests, and build with identical golden
+hashes. Review findings were applied to command visibility and the
+ownership documentation.
 
 End state: the only `Mutex` in src/ is audio.rs's `MIXER`; the only
 atomics are `MUSIC_PLAYING`/`MUSIC_CLOCK`; game code sends audio only by queuing onto

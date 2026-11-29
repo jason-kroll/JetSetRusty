@@ -1,8 +1,8 @@
 # PLAN: move behaviour onto the owning types (METHODS)
 
-> **COMPLETE — roadmap step 3 of TARGET-ARCHITECTURE.md.** Written and
-> reviewed at `c6281bf`; delivered in phases M1-M6 plus this docs
-> phase, listed in *Status*.
+> **COMPLETE — roadmap step 3 of TARGET-ARCHITECTURE.md.** Written after
+> the ownership migration and reviewed before implementation. The five
+> implementation commits are listed in *Status*.
 
 Task: convert the free-function-with-`game`-parameter style into methods
 on the types that own the data (principles 2-3 of TARGET-ARCHITECTURE).
@@ -23,7 +23,7 @@ Rules:
   `cargo build --locked`.
 - Spawn the `reviewer` subagent after each phase; apply only what its
   verdict proves.
-- Line anchors below were measured at `c6281bf`; re-grep before editing.
+- Line anchors below were measured at `61fc5ce`; re-grep before editing.
 
 ---
 
@@ -38,7 +38,7 @@ Rules:
   `Copy` type inside a free fn; on a method, `self` makes the owner
   explicit and the `Copy` trap (Miner) stays a compile error.
 
-## Inventory (measured at `c6281bf`)
+## Inventory (measured at `61fc5ce`)
 
 133 `pub(crate) fn` total, 31 `impl` blocks (many are small enum impls).
 ~61 fns take `game: &Game` / `&mut Game`:
@@ -168,7 +168,7 @@ Rules:
 
 ## Review log
 
-**Plan review at `c6281bf`** (reviewer-methods-plan subagent,
+**Plan review at `61fc5ce`** (reviewer-methods-plan subagent,
 reviewer.toml profile): verdict ACCEPT-WITH-CHANGES. It verified the
 Rule A disjoint-field borrow claims (receiver + argument borrows of
 different fields are legal without two-phase), the Rule C E0499
@@ -185,26 +185,16 @@ narrow borrows of other owners' fields, and `level_dir`/
 
 ## Status
 
-COMPLETE at `bdff85a` (M6) + this docs commit. Phase commits, each
-gated (fmt/clippy/test/build, goldens byte-identical) and reviewer-
-checked:
+The current history records the conversion in five commits:
 
-- M1 `10a3209` (+ comment fix `323bc4b`): robots.rs/rope.rs -> `impl
-  RobotsState` / `impl RopeState` (Rule A). reviewer-m1
-  ACCEPT-WITH-CHANGES, applied.
-- M2 `22ab2db`: miner.rs -> `impl Game` miner orchestrators + `impl
-  MinerFx` methods (Rule B). reviewer-m2 ACCEPT-WITH-CHANGES, applied
-  via amend.
-- M3 `a703b1a` (+ citation fix `247d85c`): levels.rs -> `impl LevelsFx`
-  incl. tile lookups (Rule A). reviewer-m3 ACCEPT-WITH-CHANGES, applied.
-- M4 `6b4f05b`: game.rs core, 16 fns -> `impl Game` (Rule B).
-  reviewer-m4 ACCEPT.
-- M5 `efdbf6b`: loader/codes/title/die/gameover/cheat -> `impl Game`
-  (Rule B; `code_progress` stays a free leaf, Rule D). reviewer-m5
-  ACCEPT.
-- M6 `bdff85a`: `game_frame` -> `Game::frame` keeping today's signature;
-  dispatch `run_*` stay free (Rule C). reviewer-m6 ACCEPT.
-- M7 (this commit): docs only.
+- `5b0f076` moved robot and rope handlers onto their state types.
+- `1887bdf` moved miner orchestration onto `Game` and `MinerFx`.
+- `ac61d2e` moved level handlers onto `LevelsFx`.
+- `b03a8e3` moved the core game orchestrators onto `Game`.
+- `566b77a` converted the screen handlers and introduced `Game::frame`.
+
+Each change passed fmt, clippy, tests, and build with identical golden
+hashes. The reviews and their applied corrections are recorded above.
 
 End state: `grep -rn "fn [a-z_0-9]*(game: &" src/` matches only
 dispatch.rs's four `run_*`; every other former `fn f(game: &mut Game)`

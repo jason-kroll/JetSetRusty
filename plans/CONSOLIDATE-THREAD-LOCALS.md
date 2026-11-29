@@ -128,25 +128,13 @@ and goldens byte-identical throughout.
 
 ## Status: COMPLETE
 
-Nine commits, all gates green after each (`cargo fmt --check`,
-`cargo clippy --all-targets -- -D warnings`, `cargo test` 69 unit + 24
-replay, `cargo build`); goldens byte-identical throughout (never
-`UPDATE_GOLDEN=1`):
+The current history records this work in three commits:
 
-- `de77f7a` P1a - miner.rs: MINER_FRAME/MINER_SEQ_INDEX/MINER_TIMER/
-  MINER_STORE -> MinerFx in one RefCell
-- `c6106c9` P1b - title.rs: TEXT_JSW/TEXT_POS/TEXT_FRAME/COLOUR_CYCLE
-  -> TitleFx
-- `8f6fe33` P1c - gameover.rs -> GameOverFx, loader.rs -> LoaderFx
-- `5646063` P1d - levels.rs: ACTIVE_LEVELS/CONVEY_ROTATE/LEVEL_TILE ->
-  LevelsFx (fields destructured out of the RefMut in level_init, since
-  Deref hides field disjointness from the borrow checker)
-- `a9201a4` P1e - rope.rs: ROPE_ACTIVE folded into RopeState.active;
-  robots.rs: ROBOT_THIS -> RobotsState.this
-- `befde1c` P2a - VIDEO_FLASH -> GAME_STATE.flash: AtomicBool
-  (fetch_xor toggle in game_frame)
-- `98bebb5` P2b - GAME_INPUT -> GAME_STATE private input: AtomicU8 with
-  input()/set_input(); Key::to_u8/from_u8 + round-trip test
-- `e429c64` P2c - AUDIO_PAN_X -> GAME_STATE.audio_pan_x: AtomicI32
-- `ec443e1` P2d - RNG -> GAME_STATE.rng: Mutex<GlibcRand>
-- this commit - P3 docs (AGENTS.md + this status block)
+- `d0a3926` grouped the miner, title, loader, game-over, level, rope,
+  and robot thread-locals into subsystem state structs.
+- `e7bdd1a` moved flash, input, SFX pan, and the RNG into `GAME_STATE`
+  with explicit Rust types and synchronization.
+- `12c2ef5` documented the resulting state ownership and access rules.
+
+All gates passed throughout and the golden hashes remained identical;
+`UPDATE_GOLDEN=1` was never used.

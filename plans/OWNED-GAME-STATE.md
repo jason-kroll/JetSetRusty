@@ -28,7 +28,7 @@ Rules:
 - Spawn the `reviewer` subagent after each phase (AGENTS.md
   *Independent review*). Apply only what its verdict proves.
 
-Line numbers below were measured at `195c4cc`. Re-grep before editing,
+Line numbers below were measured at `b1cc225`. Re-grep before editing,
 since earlier phases shift them.
 
 ---
@@ -172,7 +172,7 @@ statics. Here:
 
 ---
 
-## Inventory (measured at 195c4cc)
+## Inventory (measured at b1cc225)
 
 `GAME_STATE` references per file: game.rs 36, miner.rs 18, rope.rs 10,
 replay.rs 10, title.rs 11, die.rs 9, game_main.rs 9, cheat.rs 8,
@@ -370,7 +370,7 @@ Change:
 Watch:
 
 - Re-grep for `.input()` before deleting. The list above was complete
-  at 195c4cc.
+  at b1cc225.
 - A joystick button produces a one-shot `Key::Else` (AGENTS.md *SDL3
   port notes*). Make sure it still reaches the responder through the
   same path and in the same order as a keyboard key.
@@ -458,7 +458,7 @@ Change:
   (the codes responder can re-roll).
 - The rng.rs unit test pins the generator; the vectors stay as is,
   only the harness calls moved off the free fns onto a local
-  `GlibcRand` (done in `31c7977`).
+  `GlibcRand` (done in `536f580`).
 
 Watch:
 
@@ -772,7 +772,7 @@ Watch:
 
 - `cargo fmt --check`
 - `cargo clippy --all-targets -- -D warnings`
-- `cargo test`: 69 unit + 24 replay at 195c4cc. The unit count drops
+- `cargo test`: 69 unit + 24 replay at b1cc225. The unit count drops
   only where a phase deletes accessor tests, and the commit should say
   which ones.
 - `cargo build`
@@ -821,7 +821,7 @@ Watch:
 
 ## Review log
 
-**Plan review at `6986d80`** (fresh Claude subagent on Sonnet, given
+**Plan review at `57d6d9b`** (fresh Claude subagent on Sonnet, given
 `~/.pi/agent/agents/reviewer.md`'s prompt, since the pi/Vibe
 `reviewer` can't be launched from Claude Code). Verdict: do Phase 1,
 then reassess; Phases 2-6 defensible but optional; little to justify
@@ -849,100 +849,23 @@ conclusion (harmless) stands.
 
 ## Status: COMPLETE (Phases 1-8)
 
-Gates green after each commit (`cargo fmt --check`, `cargo clippy
---all-targets --locked -- -D warnings`, `cargo test --locked`,
-`cargo build --locked`); goldens byte-identical throughout, never
-`UPDATE_GOLDEN=1`:
+The current history records the migration in seven commits:
 
-- `64511b7` P1a: input key passed to responders (`run_responder(key)`);
-  `system_get_event` returns `Option<Key>`; `GameState.input`, its
-  accessors and `Key::to_u8`/`from_u8` deleted. Unit tests 69 -> 68
-  (the round-trip test went with the accessors).
-- `e55b480` P1b: `audio_sfx(sfx, pan)` / `audio_willy_sfx(note, length,
-  pan)`; `GameState.audio_pan_x` deleted. Checked against the C
-  original: every `audioPanX` store there also directly precedes its
-  SFX call.
-- `31c7977` P2: introduce `Game`, move `rng` into it. `Game { rng }`
-  with `Game::new(seed)` = `GlibcRand::new()` + `srand(seed)` (srand
-  fully reinitializes the generator, so a seed lands in the same
-  state as the old lazy `Mutex` + `seed_rng`); free `rng::srand`/
-  `rand`, `system_rnd` and `seed_rng` deleted; `game_frame(game, ..)`
-  plumbs `&mut Game` only through `run_pending`/`run_responder`, the
-  two steps that reach the rng (`codes_enter` and the codes responder
-  re-roll). Unit tests stay at 68 (the rng test's vectors are
-  unchanged; only its calls moved onto a local `GlibcRand`).
-- `e754746` P3: fold `Dispatch` into `Game` (the plumbing commit).
-  `game.dispatch: Dispatch` with `Dispatch::new()` reproducing the old
-  thread-local's boot value (loader screen + queued loader enter);
-  `set_screen`/`queue_pending` are methods on `Dispatch`;
-  `dispatch()`/`with_dispatch`/the `DISPATCH` thread-local deleted.
-  All four `run_*` take `&mut Game` and read a fresh
-  `game.dispatch.screen` copy at entry, so the same-frame visibility
-  rule is unchanged. Handlers that reach a dispatch write take `game`
-  (game.rs: game_init_room, game_pause, do_game_responder,
-  game_cheat_enabled, game_change_level, do_draw_once, do_game_drawer,
-  do_game_ticker, clock_ticker; miner.rs: do_miner_ticker,
-  miner_ticker, miner_drawer, move_left_right; cheat.rs,
-  title.rs, loader.rs, die.rs, gameover.rs handlers); the rest stay
-  game-less per the unused_variables stop signal. game.rs's
-  `let game = &*GAME_STATE` locals renamed to `state`.
-- `d6ad51b` P4a: move the scalar game-flow fields into `Game` as plain
-  fields (same widths): level, mode, lives, item_count, cheat_enabled,
-  music, paused, pause_anim (u8), inactivity_timer, frame, flash,
-  score_items (u8). `Game::new` reproduces the old initializer field
-  for field (lives 7, music true, mode Normal). `GameMode::from_u8`
-  and the `mode()`/`set_mode()` accessors die with the mode byte (unit
-  tests 68 -> 66). RMW sites translated literally (fetch_* returned
-  the old value): pause_anim/inactivity/clock-tick reads-old-then-
-  increments, item_count `-= 1; if == 0`, flash `^=`. Leaves take
-  narrow params (level_dir(level, dir), level_init(level),
-  level_erase_item(level, tile), level_drawer(flash), robots_init
-  takes &Game, rope_init(level), miner_save(level, miner),
-  miner_init(level)); `game_level()` deleted. Replay `set` directives
-  are direct writes on replay's own `Game`.
-- `41d4504` P4b: clocks into `Game` — clock_ticks: i32,
-  score_clock: ClockTime, timer: Timer (Mutex wrappers dropped).
-  robots_ticker takes clock_ticks: i32 (one load per tick, as
-  before); do_draw_clock takes &Game. The intentional
-  fire-on-257th-call clock off-by-one is preserved with its comment.
-- `3072402` P4c: miner_willy_rope and miner_attr_split into `Game` as
-  i32 (init 0 and 6). GAME_STATE is now just Mutex<Miner>.
-  rope_draw/do_rope_drawer take &mut Game.
-- `fcc9a34`: drop `Copy` from `Miner` (keep `Clone`) so a by-value
-  `game.miner` read is a compile error instead of a silent fork; the
-  two deliberate respawn-snapshot copies (miner_save/miner_restore)
-  became explicit `.clone()` — the compiler found exactly those two.
-- `5b905dd` P5: `miner: Miner` moves into `Game`; `GameState` and
-  `GAME_STATE` are deleted outright (an empty shell would trip
-  dead_code, so Phase 6 is docs-only). All ~15 miner lock sites go
-  away; boundary fns that took `&mut Miner` from the pass lock
-  collapse to just `game` (game_init_room, game_change_level,
-  miner_ticker, miner_drawer, move_left_right, update_dir,
-  do_miner_ticker, robots_ticker, rope_draw, miner_save,
-  miner_restore, miner_init); pure physics leaves keep
-  `&Miner`/`&mut Miner`. Replay set directives write game.miner
-  directly. The change_level_above_guard test uses one Game world.
-- `d369e20` Phase 6 (docs only; `GAME_STATE` itself was deleted in
-  `5b905dd`, an empty shell would trip dead_code): AGENTS.md's `Game`
-  section, borrow rule and module-table rows; plan banners and
-  statuses; replay.rs comment wording.
-- `19c78e0` docs hygiene after Part 1: stale AGENTS.md/plans
-  references fixed, and the where-are-we review's findings recorded
-  (the Phase 7-8 hazard list, the AUDIO-MESSAGE-PASSING audit result,
-  the PEDANTIC decision).
-- `84a6bb1` Phase 7a: CLOCK_REDRAW, DIE_LEVEL and the fn-local CHEAT_POS
-  into `Game` as plain fields (clock_redraw/die_level/cheat_pos).
-- `de61fb4` Phase 7b: LoaderFx, CodesState, TitleFx, GameOverFx into
-  `Game`; the game-less drawers gained a game param.
-- `1dc6b41` Phase 7c: MinerFx, RobotsState, RopeState into `Game`.
-- `79a105f` Phase 7d: LevelsFx into `Game` as `Box<LevelsFx>`; the
-  level fns take `&LevelsFx`/`&mut LevelsFx`.
-- `eb6f789` Phase 8: the `Video` struct (pixels, text_ink, framebuffer,
-  border) into `Game` as `game.video`; VIDEO_PIXEL/TEXT_INK/
-  FRAMEBUFFER/BORDER_INDEX deleted; the stateful `video_*` free fns
-  became `Video` methods; the dispatch.rs PausedDrawOnce workaround is
-  deleted. End-state greps: `thread_local!` only in game_main.rs
-  (platform), `Mutex` only AUDIO_STATE (audio thread).
+- `c775291` passed input and SFX pan as arguments instead of shared
+  state.
+- `536f580` introduced `Game` as the owner of the random generator.
+- `41ef604` moved screen dispatch into `Game`.
+- `f96fae9` moved game-flow fields and clocks into `Game`.
+- `2bdb2fb` moved Willy into `Game`, removed `GAME_STATE`, and made
+  `Miner` non-`Copy` to prevent accidental world snapshots.
+- `e322bb8` moved the remaining thread-local subsystem state into
+  `Game`.
+- `61fc5ce` added the boxed level state and video buffer, completing
+  the owned world.
+
+Every step passed fmt, clippy, tests, and build with identical golden
+hashes; `UPDATE_GOLDEN=1` was never used. The reviews below record the
+invariants checked and the corrections applied.
 
 Phase 2 review (reviewer-p2 subagent, reviewer.toml profile): verdict
 ACCEPT, no critical findings, no warnings. It verified seeding
@@ -952,8 +875,8 @@ global rng path remains, that the codes.rs wrapper borrows are sound
 (RefCell on CODES_STATE, &mut game.rng on disjoint data, no
 re-entrant CODES_STATE access), that run_ticker/run_drawer correctly
 stay game-less, and that the rng.rs/dispatch.rs test rewrites are
-equivalent. Nothing applied except its wording fix to the Phase 2
-bullet above. Its one coverage note: the Attempt::Second re-roll in
+equivalent. Nothing applied except its wording fix to the implementation
+notes. Its one coverage note: the Attempt::Second re-roll in
 codes.rs is golden-uncovered (recorded in the commit message).
 
 Phase 4 review (reviewer-p4 subagent, reviewer.toml profile): verdict

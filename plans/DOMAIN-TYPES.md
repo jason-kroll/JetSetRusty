@@ -1,12 +1,10 @@
 # PLAN: domain types (DOMAIN-TYPES)
 
-> **COMPLETE (D1) - roadmap step 6 of TARGET-ARCHITECTURE.md.** Written at
-> `bd9788f` from a fresh-eyes reviewer assessment, revised per reviewer
-> passes, shrunk to D1-only at `ae8e248` (see *Scope decision*), D1
-> delivered at `900257f`, docs at the final commit. Continues the
-> NARROW-TYPES plans (NARROW-TYPES-AT-BOUNDARIES and
-> NARROW-TYPES-RESIDUAL, both COMPLETE - history only). D2-D4 are parked,
-> not delivered.
+> **COMPLETE (D1) - roadmap step 6 of TARGET-ARCHITECTURE.md.** Written
+> after the audio-command work, revised through review, and narrowed to
+> D1-only in `1a80e19`. `3f147ea` delivered `RoomId` and the final
+> documentation. D2-D4 are parked, not delivered. This continues the
+> completed NARROW-TYPES plans.
 
 Task: give the domain values that are still raw `i32`/`u8` real types -
 newtypes and enums for rooms, palette indices, audio notes/pan and tile
@@ -20,10 +18,10 @@ physics probes transiently negative / out-of-range cells mid-jump.
 The crisp, high-certainty domains are rooms, palette indices,
 notes/pan and the tile slot.
 
-Line anchors are at `bd9788f` and will drift; treat them as "as of
+Line anchors are at `dab187e` and will drift; treat them as "as of
 writing".
 
-## Scope decision (2026-11-27, at `ae8e248`)
+## Scope decision (2026-11-27, at `1a80e19`)
 
 Shrunk to **D1 (`RoomId`) only**; D2-D4 are parked, not deleted. A
 fresh-eyes necessity review found the plan's yield is mostly
@@ -52,11 +50,11 @@ Parked, with rationale:
 - **D4 `TileSlot`** - removes exactly 1 expect (`levels.rs:5067`) for
   a DSL retype whose glyph validation is already compile-time.
 
-## Baseline metrics (re-measured at `bd9788f`)
+## Baseline metrics (re-measured at `dab187e`)
 
 | metric | count | note |
 |---|---|---|
-| `.expect(` in src/ | 110 | was 149 at the `b76a605` baseline; steps 3-5 removed 39 |
+| `.expect(` in src/ | 110 | was 149 at the `c775291` baseline; steps 3-5 removed 39 |
 | `try_from(` in src/ | 84 | 85 occurrences; 82 lines chained to `.expect` |
 | lines mentioning `i32` | 315 | up from 299 at baseline (platform plumbing moved in) |
 | `pub(crate) fn` | 135 | now ~108 methods / ~27 free fns after METHODS (brace-depth approx) |
@@ -204,16 +202,16 @@ Only **D1** and **D5** execute; D2-D4 are parked (see *Scope decision*).
 
 | phase | scope | shape |
 |---|---|---|
-| D1 - DONE `900257f` | `RoomId` | common.rs (or game.rs) newtype + consts; `Game.level`, room consts, `LEVEL_BORDER`/`LEVEL_DATA`/`ROBOT_START` indexing, cheat select, replay `set level`, `level_dir`; miner.rs:144-148 and rope.rs:283-284 convert; the 7 level expects fall; `map` stays `i32` with a documented sentinel and a `debug_assert`-style re-wrap in `game_change_level` (`room_from_map_cell`) |
+| D1 - DONE `3f147ea` | `RoomId` | common.rs (or game.rs) newtype + consts; `Game.level`, room consts, `LEVEL_BORDER`/`LEVEL_DATA`/`ROBOT_START` indexing, cheat select, replay `set level`, `level_dir`; miner.rs:144-148 and rope.rs:283-284 convert; the 7 level expects fall; `map` stays `i32` with a documented sentinel and a `debug_assert`-style re-wrap in `game_change_level` (`room_from_map_cell`) |
 | D2 - PARKED | `PaletteIndex` | parked: worst churn ratio + unacknowledged masking change on the nibble-decode path (`levels.rs:4986` vs `:5072`) |
 | D3 - PARKED | `Note` + `Pan` | parked: data-guaranteed bounds, panics only relocate to constructors |
 | D4 - PARKED | `TileSlot` | parked: removes 1 expect for a DSL retype already compile-time-validated |
 | D5 - this commit | docs | AGENTS.md module table, TARGET-ARCHITECTURE step 6 + yardstick refresh, plans/README, ROOMS.md, this plan's Status; also repair the stale lines listed below |
 
-D5 also repairs the doc staleness the reviewer flagged at `bd9788f`:
+D5 also repairs the doc staleness the reviewer flagged at `dab187e`:
 `TARGET-ARCHITECTURE.md:189` ("24 scenarios" is the test-fn count; 73
 scenario files), `:199` ("1 file with thread_local!" - now 0 since
-`e0030ad`), `:201`/principle 7 (the `MIXER` Mutex target cell - reword
+`833ad6f`), `:201`/principle 7 (the `MIXER` Mutex target cell - reword
 to match step 5's shipped reality: game code never holds the lock
 beyond one batch-apply), `:209` ("135 vs 22" - now ~108 methods /
 ~27 free), `:210-212` (stale "today" cells: `i32` 295 / `.expect(` 149
@@ -235,9 +233,9 @@ mark "as of audit"), and `ROOMS.md:23` (`GAME_STATE.level` ->
   `u8::from`-style lossless conversions, not `as`, at boundaries.
 - Reviewer after each phase, given the phase diff and this plan.
 - New code should digit-group long literals and backtick doc words where
-  cheap; the 221-literal cleanup landed at `5e1010a` (fmt fix `df8b903`).
+  cheap; the 221-literal cleanup and its formatting landed at `655d128`.
   Full `clippy::pedantic` is deliberately not enforced (roadmap step 7
-  dropped at `4166639`).
+  dropped at `1a80e19`).
 
 ## Size estimate
 
@@ -249,33 +247,19 @@ mark "as of audit"), and `ROOMS.md:23` (`GAME_STATE.level` ->
 
 ## Status
 
-COMPLETE at `900257f` (D1) + this docs commit (D5). D2-D4 parked per the
-*Scope decision* at `ae8e248`.
+`3f147ea` delivered `RoomId` for `Game.level`, the room constants and
+table indexing, level transitions, cheat selection, and replay parsing.
+It removed the seven `expect("level 0..59")` guards and reduced
+`.expect(` calls from 110 to 103 and `try_from` calls from 84 to 79.
+Fmt, clippy, tests, and build passed with identical golden hashes.
 
-- D1 `900257f`: `RoomId` newtype (common.rs) for `Game.level`, the room
-  consts and the 60-entry table indexing; `level_dir`,
-  `LevelsFx::init`/`erase_item`, `RobotsState::init`/`robots_for`,
-  `RopeState::draw`/`init`, `MinerFx::save` take `RoomId`;
-  `cheat_level_select` does its arithmetic in `u8`; replay `set level`
-  validates `0..=59` at parse time; `title.rs` drops its duplicate
-  `THEBATHROOM` const. Gates green (fmt/clippy/test/build, goldens
-  byte-identical, 24 passed). Metrics: `.expect(` 110 -> 103,
-  `try_from(` 84 -> 79; the seven `expect("level 0..59")` are gone.
-  reviewer-d1 ACCEPT-with-nits (nits are D5/cosmetic items).
-- D5 (this commit): docs only - this Status, plans/README, TARGET-
-  ARCHITECTURE step 6 + Status + yardstick/trend refresh, ROOMS.md:23,
-  AGENTS.md plan-index line, and the stale-line repairs listed above.
+`1a80e19` records the scope decision that parked D2-D4. Their candidate
+types remain described above for future evaluation, but none is pending
+work. The same decision dropped blanket `clippy::pedantic` enforcement;
+`655d128` separately completed the useful digit-grouping cleanup.
 
 Parked nits to pick up only if someone revives D2-D4 or does a cosmetic
 pass: `video.rs:203 draw_miner(.., level: i32)` is a sprite attr-split
 shift, not a room (rename to `attr_split`); `levels.rs:62-64` DSL bullet
 overstates a coded no-exit guard (the sentinel is empirical, walled
 edges - see `LevelData.map`).
-
-Roadmap note: step 7 (PEDANTIC) was dropped at `4166639` - full
-`clippy::pedantic` enforcement buys no correctness over the curated
-deny-list and would tax deliberate design (see TARGET-ARCHITECTURE
-step 7). The only keeper, digit-grouping the 221 `unreadable_literal`
-sites in the pinned tables, is a standalone cleanup that lands as its
-own tiny mechanical commit; it is not a gate. DOMAIN-TYPES is
-now the last open roadmap item, scoped to D1 (`RoomId`) only.
