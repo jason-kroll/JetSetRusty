@@ -1,3 +1,33 @@
+//! Gameplay state and per-frame orchestration
+//!
+//! The original ZX Spectrum had a memory-efficient color implementation: a
+//! one-bit pixel bitmap was paired with separate color attributes for 8x8
+//! cells. The C implementation from which this port is derived uses per-pixel
+//! palette indices, thereby dodging an obvious flaw in this scheme (what
+//! happens when a character of color A lands on a square of color B?). But
+//! still, what a crazy color scheme! See `docs/README.md` for details.
+//!
+//! The [`Game` struct](crate::game::Game) represents the game state (surprise!)
+//! Major aspects of state:
+//! - Current screen and pending transitions
+//! - Current room and mutable level state
+//! - Willy, guardians, and rope
+//! - Clocks, score, and lives
+//! - Video and queued audio commands
+//! - Per-screen effects
+//!
+//! Misc aspects include whether the cheat is enabled, input handling, the
+//! random number generator, etc.
+//!
+//! The other major stateful things to keep an eye on include:
+//! - [`RobotsState`]
+//! - [`LevelsFx`]
+//! - [`RopeState`]
+//! - [`Video`]
+//!
+//! dispatch.rs handles high-level screen transitions
+//! SDL and wall-clock timing are kept outside of our internal deterministic world
+
 use crate::audio::{AudioCommand, MusicScore, Sfx, apply_audio_cmds, music_clock, music_playing};
 use crate::levels::{LevelsFx, level_dir};
 use crate::misc::Timer;
@@ -115,7 +145,7 @@ pub(crate) struct Game {
     // atomics; initial values reproduce the old global initializer.
     pub(crate) level: RoomId,
     pub(crate) mode: GameMode,
-    pub(crate) lives: i32,
+    pub(crate) lives: i8,
     pub(crate) item_count: i32,
     pub(crate) cheat_enabled: bool,
     pub(crate) music: bool,
@@ -138,9 +168,13 @@ pub(crate) struct Game {
     // clock_redraw was the DO_CLOCK_UPDATE fn-pointer slot: set when the
     // clock display needs a redraw, cleared by do_draw_clock after drawing.
     pub(crate) clock_redraw: bool,
-    // The death-animation dim level (C's dieLevel): die_init re-seeds 15,
-    // die_drawer draws level >> 1, die_ticker decrements.
-    pub(crate) die_level: i32,
+
+    // die_level is the countdown of Willy's death-color animation. die_level
+    // decrements from 15 to 0, and the color index (palette) is calculated by
+    // right-shifting (>> 1) the bits so we get the first 8 colors in the
+    // palette (each one twice: 7, 7, 6, 6, ..., 0, 0).
+    pub(crate) die_level: u8,
+
     // Cheat-code progress (C's cheatPos): a process-lifetime static in C,
     // never reset per game, so it lives on Game and game_game_reset must
     // not touch it. The `cheat` golden pins cheat_enabled's persistence

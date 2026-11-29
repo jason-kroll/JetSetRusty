@@ -58,7 +58,7 @@ enum SetOp {
     Level(RoomId),
     Mode(GameMode),
     Miner(i32, i32),
-    Lives(i32),
+    Lives(i8),
 }
 
 struct Script {
@@ -132,7 +132,7 @@ fn parse_script(text: &str) -> Result<Script, String> {
                         _ => return Err(err("mode must be normal|maria|running|toilet")),
                     }),
                     "lives" => {
-                        SetOp::Lives(val.parse::<i32>().map_err(|_| err("expected an integer"))?)
+                        SetOp::Lives(val.parse::<i8>().map_err(|_| err("expected an integer"))?)
                     }
                     _ => return Err(err("unknown field (item_count|level|mode|miner|lives)")),
                 };
