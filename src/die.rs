@@ -3,47 +3,50 @@ use crate::common::WIDTH;
 use crate::dispatch::{DiePhase, GameOverPhase, GamePhase, Pending, Screen};
 use crate::game::{Game, LIVES};
 
-static DIE_BLANK: [u16; 16] = [0; 16];
+const DIE_ANIMATION_TICKS: u8 = 15;
+const LIFE_SPRITE_STRIDE: usize = 16;
+
+/// Blank sprite used to erase the icon for the life just lost.
+static BLANK_SPRITE: [u16; 16] = [0; 16];
 
 impl Game {
+    /// Draw the death fade at the intensity represented by `die_level`.
     pub(crate) fn die_drawer(&mut self) {
         self.video
             .pixel_ink_fill(0, 128 * WIDTH, self.die_level >> 1);
     }
 
+    /// Advance the fade, then either enter game over or prepare the next life.
     pub(crate) fn die_ticker(&mut self) {
-        // Upstream 7c1aed3: check before decrementing so dieLevel never falls
-        // below zero (the old post-decrement left it at -1 on the final frame).
-        let level = self.die_level;
-        if level > 0 {
-            self.die_level = level - 1;
+        if self.die_level > 0 {
+            self.die_level -= 1;
             return;
         }
 
-        // We decremented first thing in die_init, so we need this -1 sentinel
+        // We decremented first thing in die_init(), so we need this -1 sentinel
         if self.lives < 0 {
             self.dispatch
                 .queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));
             return;
         }
 
-        let lives = usize::try_from(self.lives).expect("lives should be non-negative here");
-        let pos = LIVES + lives * 16;
-        self.video.draw_sprite(
-            i32::try_from(pos).expect("lives row position should fit i32, geez"),
-            &DIE_BLANK,
-            0x0,
-            0x0,
-        );
+        // `life` is the 0-based index of the sprite for the life we just lost and
+        // have to clear using our `BLANK_SPRITE`
+        let life = usize::try_from(self.lives).expect("lives is non-negative here");
+        let pos = i32::try_from(LIVES + life * LIFE_SPRITE_STRIDE)
+            .expect("life sprite position fits in i32");
+        self.video.draw_sprite(pos, &BLANK_SPRITE, 0x0, 0x0);
+
         self.miner_fx.restore(&mut self.miner);
         self.send_audio(AudioCommand::ReduceMusicSpeed);
         self.dispatch
             .queue_pending(Pending::Enter(Screen::Game(GamePhase::Init)));
     }
 
+    /// Consume a life and start the death fade.
     pub(crate) fn die_init(&mut self) {
         self.lives -= 1;
-        self.die_level = 15;
+        self.die_level = DIE_ANIMATION_TICKS;
         self.video.set_border(0x0);
         self.video.pixel_paper_fill(0, 128 * WIDTH, 0x0);
         let pan = self.miner.x;
