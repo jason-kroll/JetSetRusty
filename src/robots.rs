@@ -1388,7 +1388,7 @@ impl RobotsState {
     // C: Robots_DrawCheat - draws Maria's two colour layers next to the
     // lives; touches no robot state, only static gfx, so an associated fn.
     pub(crate) fn draw_cheat(video: &mut Video) {
-        let pos = i32::try_from(LIVES).expect("LIVES fits i32") + WIDTH - 24;
+        let pos = i32::try_from(LIVES).expect("LIVES coordinates fit i32") + WIDTH - 24;
         video.draw_robot(pos, &ROBOT_GFX[43][0], 0x7);
         video.draw_robot(pos, &ROBOT_GFX[44][0], 0x5);
     }

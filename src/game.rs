@@ -32,7 +32,7 @@ use crate::audio::{AudioCommand, MusicScore, Sfx, apply_audio_cmds, music_clock,
 use crate::levels::{LevelsFx, level_dir};
 use crate::misc::Timer;
 use crate::rng::GlibcRand;
-use crate::video::Video;
+use crate::video::{CHAR_HEIGHT, CHAR_WIDTH, Video};
 
 use crate::common::{Key, RoomId, TICKRATE, WIDTH};
 
@@ -49,9 +49,15 @@ use crate::robots::RobotsState;
 use crate::rope::RopeState;
 use crate::title::TitleFx;
 
-// Public constants (from state.h)
-pub(crate) const LIVES: usize = (18 * 8 + 4) * WIDTH as usize + 4;
-pub(crate) const STATUS: usize = 21 * 8 + 4;
+/// `LIVES` is the y coordinate of the little marching Willys
+pub(crate) const LIVES: usize = (18 * CHAR_HEIGHT + CHAR_HEIGHT / 2) * WIDTH as usize + 4;
+
+/// `STATUS` shows us item count and the clock time
+pub(crate) const STATUS: usize = 21 * CHAR_HEIGHT + CHAR_HEIGHT / 2;
+
+/// Width of a life sprite, and also the spacing between adjacent edge-to-edge
+/// life sprites: Willy is 16 pixels wide, twice an 8-pixel character width.
+pub(crate) const LIFE_SPRITE_WIDTH: usize = 2 * CHAR_WIDTH;
 
 // Level constants (ROOMS.md's 0-based room indices, as RoomId)
 pub(crate) const THEDRIVE: RoomId = RoomId::from_index(4);
@@ -65,7 +71,7 @@ pub(crate) const THEBATHROOM: RoomId = RoomId::from_index(33);
 pub(crate) const MASTERBEDROOM: RoomId = RoomId::from_index(35);
 pub(crate) const THEBEACH: RoomId = RoomId::from_index(57);
 
-// life ink colors for drawing lives
+// life ink colors for drawing lives (red, green, yellow, blue, magenta, light blue, white)
 const LIFE_INK: [u8; 7] = [0x2, 0x4, 0x6, 0x1, 0x3, 0x5, 0x7];
 
 // Probably a lot of functions go here!
@@ -507,7 +513,7 @@ impl Game {
 
         self.video.write_large(
             WIDTH - 60,
-            i32::try_from(STATUS).expect("STATUS row fits i32"),
+            i32::try_from(STATUS).expect("STATUS fits i32"),
             &text[..],
         );
         self.clock_redraw = false;
@@ -774,7 +780,7 @@ impl Game {
         // Upstream a53b948: lives animate with musicClock >> 4, as in the original.
         let music_frame = self.audio_music_clock() >> 4;
         for (l, &ink) in LIFE_INK.iter().enumerate().take(lives) {
-            let pos = LIVES + l * 16;
+            let pos = LIVES + l * LIFE_SPRITE_WIDTH;
             miner_draw_sprite(
                 &mut self.video,
                 i32::try_from(pos).expect("lives row position fits i32"),
@@ -800,7 +806,7 @@ impl Game {
         ];
         self.video.write_large(
             4,
-            i32::try_from(STATUS).expect("STATUS row fits i32"),
+            i32::try_from(STATUS).expect("STATUS fits i32"),
             &items_label[..],
         );
 
@@ -819,7 +825,7 @@ impl Game {
 
         self.video.write_large(
             6 * 8 + 4,
-            i32::try_from(STATUS).expect("STATUS row fits i32"),
+            i32::try_from(STATUS).expect("STATUS fits i32"),
             &items_text[..],
         );
 

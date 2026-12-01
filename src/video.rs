@@ -1,8 +1,6 @@
 use crate::common::{HEIGHT, WIDTH};
 
-///////////////
-// From video.h
-
+/// Bitmasks for pixel ownership (so you could have 0x111 for all three)
 const B_LEVEL: u8 = 1;
 const B_ROBOT: u8 = 2;
 const B_WILLY: u8 = 4;

@@ -1,12 +1,11 @@
 use crate::audio::{AudioCommand, Sfx};
 use crate::common::WIDTH;
 use crate::dispatch::{DiePhase, GameOverPhase, GamePhase, Pending, Screen};
-use crate::game::{Game, LIVES};
+use crate::game::{Game, LIFE_SPRITE_WIDTH, LIVES};
 
-const DIE_ANIMATION_TICKS: u8 = 15;
-const LIFE_SPRITE_STRIDE: usize = 16;
+const DIE_TICKS: u8 = 15; // 15..=0 so 16 fade states (for Shay to play on?)
 
-/// Blank sprite used to erase the icon for the life just lost.
+/// Blank sprite is used to erase the walking Willy for the life just lost.
 static BLANK_SPRITE: [u16; 16] = [0; 16];
 
 impl Game {
@@ -33,7 +32,7 @@ impl Game {
         // `life` is the 0-based index of the sprite for the life we just lost and
         // have to clear using our `BLANK_SPRITE`
         let life = usize::try_from(self.lives).expect("lives is non-negative here");
-        let pos = i32::try_from(LIVES + life * LIFE_SPRITE_STRIDE)
+        let pos = i32::try_from(LIVES + life * LIFE_SPRITE_WIDTH)
             .expect("life sprite position fits in i32");
         self.video.draw_sprite(pos, &BLANK_SPRITE, 0x0, 0x0);
 
@@ -46,7 +45,7 @@ impl Game {
     /// Consume a life and start the death fade.
     pub(crate) fn die_init(&mut self) {
         self.lives -= 1;
-        self.die_level = DIE_ANIMATION_TICKS;
+        self.die_level = DIE_TICKS;
         self.video.set_border(0x0);
         self.video.pixel_paper_fill(0, 128 * WIDTH, 0x0);
         let pan = self.miner.x;

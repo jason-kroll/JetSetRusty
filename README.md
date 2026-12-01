@@ -1,6 +1,6 @@
 # JetSetRusty
 
-*Some rando on the internet is porting fawtytoo's C version of JetSetWilly into
+*Some rando on the internet ported fawtytoo's C version of JetSetWilly into
 Rust. This is that port.*
 
 A Rust port of **Jet Set Willy**, the 1984 ZX Spectrum game by Matthew Smith
@@ -140,11 +140,13 @@ good enough to do more than one function at a time; then they could do a whole
 file at the time. Etc. But I still think they're kind of spinning and not
 necessarily accomplishing anything of value.
 
-So, it's gotten to where I've just been experimenting with LLMs and their
-harnesses and seeing how they work and what they can do, just getting a sense
-for working with them, testing out different models, different settings, etc.
+At this point, I think that while LLMs did speed up the porting initially, they
+made a mess of the codebase, especially once the porting part was complete, so
+now I'm cleaning it up manually. I'm sorry about that. It was a learning
+experience. You don't necessarily have to go one function at a time, but...
 
-I thought I'd write down what I've settled on so far for a "work" pattern.
+What I was doing, which is maybe interesting, was using git workspaces:
+
 Suppose I'm experimenting with two different harnesses, Pi and Vibe:
 - Set up three git workspaces (from a clean main branch):
   - ```sh
@@ -172,6 +174,9 @@ git merge vibe
 ```
 
 And so on... and all the rest of it.
+
+However, I think I went way overboard with the LLM business and now have to do
+quite a lot of cleaning.
 
 ## The original C
 
