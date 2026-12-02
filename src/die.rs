@@ -22,7 +22,7 @@ impl Game {
             return;
         }
 
-        // We decremented first thing in die_init(), so we need this -1 sentinel
+        // This -1 sentinel is driving me nuts but I don't know if it's worth changing
         if self.lives < 0 {
             self.dispatch
                 .queue_pending(Pending::Enter(Screen::GameOver(GameOverPhase::Init)));

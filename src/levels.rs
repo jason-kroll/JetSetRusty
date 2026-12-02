@@ -59,8 +59,17 @@ struct LevelData {
 //     attr/type that the flattened arrays kept apart (gfx[] and info[]). The
 //     index prefix is a review aid; the position in the list is what counts.
 //     `gfx *` is GFX_SPACE.
-//   - exits: map[] in Direction order. Space and the C original both read 0
-//     as "no exit" — the movement code only changes rooms on a nonzero cell
+//   - exits: map[] in Direction order (NESW or Above, Right, Below, Left), each
+//     i32 is a room index.
+//     NOTE: 0 is used for "no exit" but this is only enforced by room design!
+//           0 actually means The Off License, so if you were to tinker with the
+//           room layouts you could potentially have Willy walking into the Off
+//           License (presumably by accident) all over the place. There is
+//           nothing to check map consistency, I mean this was a tiny game for
+//           a 48K Z80 machine.
+//
+//   . Sp and the C original both read 0
+//     as "no exit" — the movement code only changes roomks on a nonzero cell
 //     — so `none` is exact.
 //   - items: the bare positions; the zero padding C wrote into item[] and the
 //     count it stored in itemCount are both derived.
