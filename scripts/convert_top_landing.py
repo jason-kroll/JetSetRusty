@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """One-off converter used for the Level 34 (Top Landing) literal -> level! DSL
 conversion.
 
@@ -14,6 +13,7 @@ old literal was cross-checked against reference/c-original's Top Landing
 entry, and (separately) the emitted block was re-parsed and diffed against
 the literal it replaced.
 """
+
 import re
 from pathlib import Path
 
@@ -27,7 +27,14 @@ assert rm, "rust level 34 block not found (already converted?)"
 block = rm.group(1)
 title = re.search(r'title: "([^"]+)"', block).group(1)
 map_ = [int(x) for x in re.search(r"map: \[([^\]]+)\]", block).group(1).split(",")]
-data = [int(x) for x in re.search(r"data: \[([^\]]+)\]", block, re.S).group(1).replace("\n", " ").split(",") if x.strip()]
+data = [
+    int(x)
+    for x in re.search(r"data: \[([^\]]+)\]", block, re.S)
+    .group(1)
+    .replace("\n", " ")
+    .split(",")
+    if x.strip()
+]
 assert len(data) == 512, f"data len {len(data)}"
 gfx_raw = re.search(r"gfx: \[(.*?)\n        \],", block, re.S).group(1)
 gfx = []
@@ -46,7 +53,14 @@ m = re.search(r'\.title = "Top Landing",(.*?)\n    \},', c_src, re.S)
 assert m, "C Top Landing not found"
 cblk = m.group(1)
 c_map = [int(x) for x in re.search(r"\.map = \{([^}]+)\}", cblk).group(1).split(",")]
-c_data = [int(x) for x in re.search(r"\.data = \{(.*?)\n        \},", cblk, re.S).group(1).replace("\n", " ").split(",") if x.strip()]
+c_data = [
+    int(x)
+    for x in re.search(r"\.data = \{(.*?)\n        \},", cblk, re.S)
+    .group(1)
+    .replace("\n", " ")
+    .split(",")
+    if x.strip()
+]
 c_gfx_blk = re.search(r"\.gfx = \{(.*?)\n        \},", cblk, re.S).group(1)
 c_gfx = []
 for tok in re.findall(r"SPACE|\{[^{}]+\}", c_gfx_blk):
@@ -54,9 +68,15 @@ for tok in re.findall(r"SPACE|\{[^{}]+\}", c_gfx_blk):
 c_gfx += [[0] * 8] * (10 - len(c_gfx))  # rest zero-init in C
 c_info_blk = re.search(r"\.info = \{(.*?)\n        \},", cblk, re.S).group(1)
 c_info = re.findall(r"\{(0x[0-9a-fA-F]+),\s*(T_\w+)\}", c_info_blk)
-c_info += [("0x00", "T_SPACE")] * (10 - len(c_info))  # match the Rust tail: convert_levels.py pads unlisted slots with T_SPACE
+c_info += [("0x00", "T_SPACE")] * (
+    10 - len(c_info)
+)  # match the Rust tail: convert_levels.py pads unlisted slots with T_SPACE
 c_itemcount = int(re.search(r"\.itemCount = (\d+)", cblk).group(1))
-c_item = [int(x) for x in re.search(r"\.item = \{([^}]*)\}", cblk).group(1).split(",") if x.strip()]
+c_item = [
+    int(x)
+    for x in re.search(r"\.item = \{([^}]*)\}", cblk).group(1).split(",")
+    if x.strip()
+]
 
 # ---- cross-check Rust literal vs C original ----
 assert title == "Top Landing"
@@ -74,11 +94,13 @@ for i in range(10):
     assert info[i][1].upper() == c_type[2:].upper(), (i, info[i][1], c_type)
 print("cross-check vs C original: all fields match")
 
+
 # ---- emit the level! block ----
 def glyph(v):
     return "." if v == 0 else str(v)
 
-rows = ["".join(glyph(v) for v in data[r * 32:(r + 1) * 32]) for r in range(16)]
+
+rows = ["".join(glyph(v) for v in data[r * 32 : (r + 1) * 32]) for r in range(16)]
 assert all(len(r) == 32 for r in rows)
 w = max(len(t) for _, t in info)
 tiles = "\n".join(
@@ -87,8 +109,10 @@ tiles = "\n".join(
     for i in range(10)
 )
 
+
 def ex(v):
     return "none" if v == 0 else str(v)
+
 
 items = ", ".join(str(v) for v in item[:item_count])
 out = f"""    level! {{
@@ -105,6 +129,6 @@ out = f"""    level! {{
 print(out)
 
 # ---- swap it into levels.rs ----
-new_rs = rs[:rm.start()] + "// Level 34: Top Landing\n" + out + "\n" + rs[rm.end():]
+new_rs = rs[: rm.start()] + "// Level 34: Top Landing\n" + out + "\n" + rs[rm.end() :]
 (ROOT / "src" / "levels.rs").write_text(new_rs)
 print("levels.rs rewritten")

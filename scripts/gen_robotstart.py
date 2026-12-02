@@ -1,6 +1,8 @@
-#!/usr/bin/env python3
-"""Transcribe robotStart[][8] from src/robots.c into the Rust ROBOT_START
-static in src/robots.rs.
+"""Historically transcribed robotStart[][8] from the initial port's
+as-transcribed src/robots.c into the Rust ROBOT_START static in src/robots.rs.
+
+Kept for provenance. This does not parse the macro-based, designated
+initializers in the current reference/c-original/src/robots.c.
 
 Each C slot is a positional ROBOT initializer:
   {pos, min, max, DoMove, DoDraw, speed, gfx, ink, fUpdate, fIndex, fMask}
@@ -17,26 +19,32 @@ fields, and mistyped coordinates.
 
 No args = report + write emitted static to a .txt. --apply also splices it in.
 """
-import ast
+
 import re
 import sys
 
 ROOMS, SLOTS, FIELDS = 60, 8, 11
 WIDTH = 256
-ROBOTS_C = "src/robots.c"
+ROBOTS_C = "src/robots.c"  # Historical input; see module docstring
 ROBOTS_RS = "src/robots.rs"
-SCRATCH = "/tmp/claude-1000/-home-jasonkroll-Code-JetSetRusty/0466a6c8-d59e-49c8-a078-ba57101ea36d/scratchpad/robot_start.rs.txt"
+SCRATCH = "/tmp/robot_start.rs.txt"
 
 MOVE_MAP = {
-    "DoMoveLeft": "do_move_left", "DoMoveRight": "do_move_right",
-    "DoMoveUp": "do_move_up", "DoMoveDown": "do_move_down",
-    "DoMoveStatic": "do_move_static", "DoMoveArrowLeft": "do_move_arrow_left",
-    "DoMoveArrowRight": "do_move_arrow_right", "DoMoveMaria": "do_move_maria",
+    "DoMoveLeft": "do_move_left",
+    "DoMoveRight": "do_move_right",
+    "DoMoveUp": "do_move_up",
+    "DoMoveDown": "do_move_down",
+    "DoMoveStatic": "do_move_static",
+    "DoMoveArrowLeft": "do_move_arrow_left",
+    "DoMoveArrowRight": "do_move_arrow_right",
+    "DoMoveMaria": "do_move_maria",
     "DoNothing": "do_move_nothing",
 }
 DRAW_MAP = {
-    "DoDrawRobot": "do_draw_robot", "DoDrawToilet": "do_draw_toilet",
-    "DoDrawArrow": "do_draw_arrow", "DoNothing": "do_draw_nothing",
+    "DoDrawRobot": "do_draw_robot",
+    "DoDrawToilet": "do_draw_toilet",
+    "DoDrawArrow": "do_draw_arrow",
+    "DoNothing": "do_draw_nothing",
 }
 
 
@@ -120,10 +128,17 @@ def canon(fields):
     """Canonical, spelling-independent tuple for one slot (C or Rust)."""
     p, mn, mx, mv, dr, sp, gf, ink, fu, fi, fm = fields
     return (
-        eval_pos(p), eval_pos(mn), eval_pos(mx),
-        fold_fn(mv), fold_fn(dr),
-        int(sp, 0), gfx_index(gf),
-        int(ink, 0), int(fu, 0), int(fi, 0), int(fm, 0),
+        eval_pos(p),
+        eval_pos(mn),
+        eval_pos(mx),
+        fold_fn(mv),
+        fold_fn(dr),
+        int(sp, 0),
+        gfx_index(gf),
+        int(ink, 0),
+        int(fu, 0),
+        int(fi, 0),
+        int(fm, 0),
     )
 
 
@@ -144,7 +159,9 @@ def emit_rust(rooms):
     for ri, room in enumerate(rooms):
         out.append("    [")
         for slot in room:
-            out.append("        " + ("NOROBOT" if slot is None else emit_slot(slot)) + ",")
+            out.append(
+                "        " + ("NOROBOT" if slot is None else emit_slot(slot)) + ","
+            )
         out.append(f"    ], // room {ri}")
     out.append("];")
     return "\n".join(out) + "\n"
@@ -171,12 +188,21 @@ def reparse_rust_slots(rust_text):
                 for kv in split_top(m.group(1)):
                     k, v = kv.split(":", 1)
                     fields[k.strip()] = v.strip()
-                slots.append([
-                    fields["pos"], fields["min"], fields["max"],
-                    fields["do_move"], fields["do_draw"], fields["speed"],
-                    fields["gfx"], fields["ink"], fields["f_update"],
-                    fields["f_index"], fields["f_mask"],
-                ])
+                slots.append(
+                    [
+                        fields["pos"],
+                        fields["min"],
+                        fields["max"],
+                        fields["do_move"],
+                        fields["do_draw"],
+                        fields["speed"],
+                        fields["gfx"],
+                        fields["ink"],
+                        fields["f_update"],
+                        fields["f_index"],
+                        fields["f_mask"],
+                    ]
+                )
         rooms.append(slots)
     return rooms
 
@@ -185,8 +211,12 @@ def report(rooms):
     print(f"parsed {len(rooms)} rooms (type wants {ROOMS})")
     slot_counts = {len(r) for r in rooms}
     print(f"slots-per-room set: {sorted(slot_counts)} (want just {{{SLOTS}}})")
-    bad = [(ri, si, len(s)) for ri, r in enumerate(rooms)
-           for si, s in enumerate(r) if s is not None and len(s) != FIELDS]
+    bad = [
+        (ri, si, len(s))
+        for ri, r in enumerate(rooms)
+        for si, s in enumerate(r)
+        if s is not None and len(s) != FIELDS
+    ]
     print(f"non-NOROBOT slots whose field count != {FIELDS}: {bad if bad else 'none'}")
     n_robot = sum(1 for r in rooms for s in r if s is not None)
     n_empty = sum(1 for r in rooms for s in r if s is None)
@@ -195,14 +225,14 @@ def report(rooms):
     draws = sorted({s[4] for r in rooms for s in r if s})
     print(f"DoMove fns used: {moves}")
     print(f"DoDraw fns used: {draws}")
-    unknown = ([m for m in moves if m not in MOVE_MAP]
-               + [d for d in draws if d not in DRAW_MAP])
+    unknown = [m for m in moves if m not in MOVE_MAP] + [
+        d for d in draws if d not in DRAW_MAP
+    ]
     assert not unknown, f"unmapped fn(s): {unknown}"
     assert len(rooms) == ROOMS, f"{len(rooms)} rooms != {ROOMS}"
     assert slot_counts == {SLOTS}, f"a room has != {SLOTS} slots"
     assert not bad, "a slot has wrong field count"
-    gfx_max = max((s[6] and 0) or (gfx_index(s[6]) or 0)
-                  for r in rooms for s in r if s)
+    gfx_max = max((s[6] and 0) or (gfx_index(s[6]) or 0) for r in rooms for s in r if s)
     print(f"max gfx index referenced: {gfx_max} (ROBOT_GFX has 45)")
     assert gfx_max < 45, "gfx index out of range"
 
@@ -220,10 +250,14 @@ def verify(rust_text, rooms_c):
             elif c is not None and canon(c) != canon(r):
                 mism += 1
                 if mism <= 5:
-                    print(f"  MISMATCH room {ri} slot {si}:\n    C={canon(c)}\n    R={canon(r)}")
+                    print(
+                        f"  MISMATCH room {ri} slot {si}:\n    C={canon(c)}\n    R={canon(r)}"
+                    )
     assert mism == 0, f"{mism} slot mismatches C vs emitted"
-    print(f"VERIFY OK: all {ROOMS}x{SLOTS} slots match (positions eval-equal, "
-          f"fns/gfx/ints canonical)")
+    print(
+        f"VERIFY OK: all {ROOMS}x{SLOTS} slots match (positions eval-equal, "
+        f"fns/gfx/ints canonical)"
+    )
 
 
 def main():
@@ -239,7 +273,7 @@ def main():
             r"static ROBOT_START: \[\[Robot; 8\]; 60\] = \[\[NOROBOT; 8\]; 60\];", rs
         )
         assert stub, "could not find ROBOT_START stub in robots.rs"
-        rs = rs[: stub.start()] + rust.rstrip("\n") + rs[stub.end():]
+        rs = rs[: stub.start()] + rust.rstrip("\n") + rs[stub.end() :]
         open(ROBOTS_RS, "w").write(rs)
         print(f"spliced ROBOT_START into {ROBOTS_RS}")
 

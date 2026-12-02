@@ -1,6 +1,8 @@
-#!/usr/bin/env python3
-"""Transcribe robotGfx[45][8][16] from src/robots.c into the Rust ROBOT_GFX
-static in src/robots.rs.
+"""Historically transcribed robotGfx[45][8][16] from the initial port's
+as-transcribed src/robots.c into the Rust ROBOT_GFX static in src/robots.rs.
+
+Kept for provenance. This does not parse the macro-based graphics in the
+current reference/c-original/src/robots.c.
 
 Strategy: strip C comments, brace-match the initializer, turn `{`/`}` into
 `[`/`]` so it's a valid Python nested-list literal, ast.literal_eval it, then
@@ -13,12 +15,13 @@ that all padded positions are exactly zero and the dims are 45x8x16.
 Run with no args = report + write emitted static to a .txt for inspection.
 Run with --apply = additionally splice it into src/robots.rs.
 """
+
 import ast
 import re
 import sys
 
 SETS, FRAMES, ROW = 45, 8, 16
-ROBOTS_C = "src/robots.c"
+ROBOTS_C = "src/robots.c"  # Historical input; see module docstring
 ROBOTS_RS = "src/robots.rs"
 
 
@@ -55,6 +58,7 @@ def report(sets: list) -> None:
     print(f"parsed {len(sets)} sprite sets (type wants {SETS})")
     frame_counts = [len(s) for s in sets]
     from collections import Counter
+
     print(f"frames-per-set distribution: {dict(sorted(Counter(frame_counts).items()))}")
     bad_rows = [
         (si, fi, len(f))
@@ -116,8 +120,10 @@ def verify(rust_text: str, sets_c: list, padded: list) -> None:
         supplied = len(sets_c[si]) if si < len(sets_c) else 0
         for fi in range(supplied, FRAMES):
             assert reparsed[si][fi] == [0] * ROW, f"pad set{si} frame{fi} nonzero"
-    print(f"VERIFY OK: {sum(len(s) for s in sets_c)} C frames intact, "
-          f"padding zero, dims {SETS}x{FRAMES}x{ROW}")
+    print(
+        f"VERIFY OK: {sum(len(s) for s in sets_c)} C frames intact, "
+        f"padding zero, dims {SETS}x{FRAMES}x{ROW}"
+    )
 
 
 def main() -> None:
@@ -128,7 +134,7 @@ def main() -> None:
     rust = emit_rust(padded)
     verify(rust, sets_c, padded)
 
-    out_txt = "/tmp/claude-1000/-home-jasonkroll-Code-JetSetRusty/0466a6c8-d59e-49c8-a078-ba57101ea36d/scratchpad/robot_gfx.rs.txt"
+    out_txt = "/tmp/robot_gfx.rs.txt"
     open(out_txt, "w").write(rust)
     print(f"emitted {rust.count(chr(10))} lines -> {out_txt}")
 

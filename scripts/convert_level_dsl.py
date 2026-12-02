@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Convert one src/levels.rs room from the flattened LevelData literal to the
 level! DSL (the macro at the top of src/levels.rs).
 
@@ -98,7 +97,9 @@ def block_bounds(src, level):
     before the next marker (or the array's closing bracket)."""
     markers = list(re.finditer(r"// Level (\d+):", src))
     assert_(len(markers) == ROOMS, f"expected 60 rooms, found {len(markers)}")
-    assert_(int(markers[level].group(1)) == level, f"room markers out of order at {level}")
+    assert_(
+        int(markers[level].group(1)) == level, f"room markers out of order at {level}"
+    )
     start = src.rindex("\n", 0, markers[level].start()) + 1
     if level + 1 < ROOMS:
         end = src.rindex("\n", 0, markers[level + 1].start()) + 1
@@ -113,7 +114,10 @@ def block_bounds(src, level):
 def parse_literal(block, level):
     """One ```// Level N: ...``` block -> fields, or ConvertError."""
     comment = block.splitlines()[0]
-    assert_(comment.lstrip().startswith("// Level "), f"room {level}: missing marker comment")
+    assert_(
+        comment.lstrip().startswith("// Level "),
+        f"room {level}: missing marker comment",
+    )
     assert_("level! {" not in block, f"room {level} is already in DSL form")
 
     def find(pattern, what):
@@ -134,19 +138,28 @@ def parse_literal(block, level):
     ]
     assert_(len(data) == CELLS, f"room {level}: {len(data)} cells, want {CELLS}")
     bad = [v for v in data if not 0 <= v <= 9]
-    assert_(not bad, f"room {level}: grid values outside the glyph range 0..9: {bad[:4]}")
+    assert_(
+        not bad, f"room {level}: grid values outside the glyph range 0..9: {bad[:4]}"
+    )
 
     sprites = []
     for entry in split_sprites(find(r"gfx: \[(.*?)\n        \]", "gfx").group(1)):
         if entry == "GFX_SPACE":
             sprites.append([0] * 8)
         else:
-            assert_(entry.startswith("[") and entry.endswith("]"),
-                    f"room {level}: unknown sprite constant {entry!r}")
+            assert_(
+                entry.startswith("[") and entry.endswith("]"),
+                f"room {level}: unknown sprite constant {entry!r}",
+            )
             bytes_ = [int(x) for x in entry.strip("[] ").split(",")]
-            assert_(len(bytes_) == 8, f"room {level}: sprite has {len(bytes_)} bytes, want 8")
+            assert_(
+                len(bytes_) == 8,
+                f"room {level}: sprite has {len(bytes_)} bytes, want 8",
+            )
             sprites.append(bytes_)
-    assert_(len(sprites) == SLOTS, f"room {level}: {len(sprites)} sprites, want {SLOTS}")
+    assert_(
+        len(sprites) == SLOTS, f"room {level}: {len(sprites)} sprites, want {SLOTS}"
+    )
 
     info = re.findall(
         r"attr: (0x[0-9A-Fa-f]+|\d+),\s*tile_type: TileType::(\w+)", block
@@ -157,10 +170,17 @@ def parse_literal(block, level):
 
     count = int(find(r"item_count: (\d+)", "item_count").group(1))
     items = [int(x) for x in find(r"item: \[([^\]]*)\]", "items").group(1).split(",")]
-    assert_(len(items) == ITEM_CAP, f"room {level}: {len(items)} item slots, want {ITEM_CAP}")
+    assert_(
+        len(items) == ITEM_CAP,
+        f"room {level}: {len(items)} item slots, want {ITEM_CAP}",
+    )
     assert_(0 <= count <= ITEM_CAP, f"room {level}: item_count {count} out of range")
-    assert_(all(v != 0 for v in items[:count]), f"room {level}: zero inside the item list")
-    assert_(all(v == 0 for v in items[count:]), f"room {level}: item padding is not zero")
+    assert_(
+        all(v != 0 for v in items[:count]), f"room {level}: zero inside the item list"
+    )
+    assert_(
+        all(v == 0 for v in items[count:]), f"room {level}: item padding is not zero"
+    )
 
     return {
         "level": level,
@@ -193,7 +213,9 @@ def normalized(fields):
 
 def to_dsl(fields):
     rows = [
-        "".join("." if v == 0 else str(v) for v in fields["data"][r * COLS : (r + 1) * COLS])
+        "".join(
+            "." if v == 0 else str(v) for v in fields["data"][r * COLS : (r + 1) * COLS]
+        )
         for r in range(ROWS)
     ]
     kinds = [k for _, _, k in fields["info"]]
@@ -203,12 +225,17 @@ def to_dsl(fields):
         f"{name}: {'none' if fields['exits'][n] == 0 else fields['exits'][n]}"
         for n, name in enumerate(("above", "right", "below", "left"))
     )
-    lines = [fields["comment"], "    level! {",
-             f'        title: "{fields["title"]}",',
-             f"        exits {{ {exits} }},"]
+    lines = [
+        fields["comment"],
+        "    level! {",
+        f'        title: "{fields["title"]}",',
+        f"        exits {{ {exits} }},",
+    ]
     lines.append("        tiles {")
     for slot, (attr, _, kind) in enumerate(fields["info"]):
-        lines.append(f"            {slot}: {kind:<{kind_w}} attr {attr:<{attr_w}} gfx {sprite_text(fields['sprites'][slot])};")
+        lines.append(
+            f"            {slot}: {kind:<{kind_w}} attr {attr:<{attr_w}} gfx {sprite_text(fields['sprites'][slot])};"
+        )
     lines.append("        },")
     lines.append("        grid {")
     lines += [f'            "{row}",' for row in rows]
@@ -225,6 +252,7 @@ def sprite_text(sprite):
 
 def parse_dsl(text, level):
     """An emitted level! block -> fields in normalized() shape."""
+
     def find(pattern, what):
         m = re.search(pattern, text, re.S)
         assert_(m, f"room {level}: emitted block has no {what}")
@@ -240,11 +268,16 @@ def parse_dsl(text, level):
     ]
     rows = re.findall(r'"([^"]*)"', find(r"grid \{(.*?)\},", "grid").group(1))
     assert_(len(rows) == ROWS, f"room {level}: grid has {len(rows)} rows, want {ROWS}")
-    assert_(all(len(r) == COLS for r in rows), f"room {level}: a grid row is not {COLS} cells")
+    assert_(
+        all(len(r) == COLS for r in rows),
+        f"room {level}: a grid row is not {COLS} cells",
+    )
     data = [0 if ch == "." else int(ch) for row in rows for ch in row]
 
     pairs = re.findall(r"(\d+): (\w+)\s+attr (\S+)\s+gfx (.*?);", text)
-    assert_(len(pairs) == SLOTS, f"room {level}: {len(pairs)} tile legends, want {SLOTS}")
+    assert_(
+        len(pairs) == SLOTS, f"room {level}: {len(pairs)} tile legends, want {SLOTS}"
+    )
     info = [(attr_value(a), k) for _, k, a, _ in pairs]
     sprites = [
         [0] * 8 if s == "*" else [int(x) for x in s.strip("[] ").split(",")]
@@ -252,7 +285,9 @@ def parse_dsl(text, level):
     ]
 
     items = [
-        int(x) for x in find(r"items \[([^\]]*)\]", "items").group(1).split(",") if x.strip()
+        int(x)
+        for x in find(r"items \[([^\]]*)\]", "items").group(1).split(",")
+        if x.strip()
     ]
     assert_(len(items) <= ITEM_CAP, f"room {level}: more than {ITEM_CAP} items")
 
@@ -281,7 +316,9 @@ def c_reference(csrc, title, level):
     block = csrc[i:tail]
     assert_(".data" in block, f"room {level}: C block for {title!r} looks truncated")
 
-    exits = [int(x) for x in re.search(r"\.map = \{([^}]*)\}", block).group(1).split(",")]
+    exits = [
+        int(x) for x in re.search(r"\.map = \{([^}]*)\}", block).group(1).split(",")
+    ]
     data = [
         int(x)
         for x in re.search(r"\.data = \{(.*?)\},", block, re.S).group(1).split(",")
@@ -292,17 +329,28 @@ def c_reference(csrc, title, level):
 
     gfx_section = re.search(r"\.gfx = \{(.*?)\n        \},", block, re.S).group(1)
     sprites = []
-    for entry in [e.strip().rstrip(",") for e in gfx_section.strip().split("\n") if e.strip()]:
+    for entry in [
+        e.strip().rstrip(",") for e in gfx_section.strip().split("\n") if e.strip()
+    ]:
         if entry == "SPACE":
             sprites.append([0] * 8)
         else:
-            assert_(entry.startswith("{") and entry.endswith("}"),
-                    f"room {level}: unknown C sprite {entry!r}")
+            assert_(
+                entry.startswith("{") and entry.endswith("}"),
+                f"room {level}: unknown C sprite {entry!r}",
+            )
             sprites.append([int(x) for x in entry.strip("{} ").split(",")])
-    assert_(len(sprites) <= SLOTS, f"room {level}: C room has {len(sprites)} sprites, want at most {SLOTS}")
+    assert_(
+        len(sprites) <= SLOTS,
+        f"room {level}: C room has {len(sprites)} sprites, want at most {SLOTS}",
+    )
 
     info = re.findall(r"\{(0x[0-9A-Fa-f]+|\d+),\s*T_(\w+)\}", block)
-    items = [int(x) for x in re.search(r"\.item = \{([^}]*)\}", block).group(1).split(",") if x.strip()]
+    items = [
+        int(x)
+        for x in re.search(r"\.item = \{([^}]*)\}", block).group(1).split(",")
+        if x.strip()
+    ]
 
     return {
         "exits": exits,
@@ -340,7 +388,9 @@ def c_cross_check(fields, c, level, errors):
         errors.append(f"C lists {n} legends; Rust slots {unfilled} are not zero-fill")
 
     if want["items"] != c["items"][: len(want["items"])]:
-        errors.append(f"items: literal {want['items']} != C {c['items'][:len(want['items'])]}")
+        errors.append(
+            f"items: literal {want['items']} != C {c['items'][: len(want['items'])]}"
+        )
 
 
 # ---- driver --------------------------------------------------------------------------
@@ -362,10 +412,18 @@ def convert(src, level, errors):
 def main():
     ap = argparse.ArgumentParser(description="level! DSL converter for src/levels.rs")
     ap.add_argument("level", nargs="?", type=int, help="room number, 0..59")
-    ap.add_argument("--write", action="store_true", help="replace the literal in src/levels.rs")
-    ap.add_argument("--scan", action="store_true", help="report the readiness of all 60 rooms")
-    ap.add_argument("--repo", type=Path, default=Path(__file__).resolve().parent.parent,
-                    help="repo root (default: this script's repo)")
+    ap.add_argument(
+        "--write", action="store_true", help="replace the literal in src/levels.rs"
+    )
+    ap.add_argument(
+        "--scan", action="store_true", help="report the readiness of all 60 rooms"
+    )
+    ap.add_argument(
+        "--repo",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent,
+        help="repo root (default: this script's repo)",
+    )
     args = ap.parse_args()
 
     if not args.scan and args.level is None:
@@ -388,7 +446,9 @@ def main():
                 fields, _ = convert(src, level, errors)
                 if errors:
                     raise ConvertError("; ".join(errors))
-                print(f"room {level:2}: convertible ({fields['title']}, {fields['count']} items)")
+                print(
+                    f"room {level:2}: convertible ({fields['title']}, {fields['count']} items)"
+                )
             except (ConvertError, ValueError) as e:
                 status = 1
                 print(f"room {level:2}: NOT convertible: {e}")
@@ -400,8 +460,12 @@ def main():
         fields, dsl = convert(src, args.level, errors)
         cpath = args.repo / "reference" / "c-original" / "src" / "levels.c"
         if cpath.exists():
-            c_cross_check(fields, c_reference(cpath.read_text(), fields["title"], args.level),
-                           args.level, errors)
+            c_cross_check(
+                fields,
+                c_reference(cpath.read_text(), fields["title"], args.level),
+                args.level,
+                errors,
+            )
         else:
             print("warning: reference/c-original not found, C cross-check skipped")
     except (ConvertError, ValueError) as e:
@@ -420,9 +484,13 @@ def main():
         nstart, nend = block_bounds(out, args.level)
         wrote = parse_dsl(out[nstart:nend], args.level)
         if wrote != normalized(fields):
-            print("error: written block did not re-read as the same room", file=sys.stderr)
+            print(
+                "error: written block did not re-read as the same room", file=sys.stderr
+            )
             sys.exit(1)
-        print(f"room {args.level}: converted in place, verified; run cargo fmt and cargo test")
+        print(
+            f"room {args.level}: converted in place, verified; run cargo fmt and cargo test"
+        )
     else:
         print(dsl)
 

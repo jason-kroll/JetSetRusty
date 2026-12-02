@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Generate tests/scenarios/sweep-NN.txt: one fuzz scenario per level (0-59).
 
 Deterministic: fixed seed, explicit output lines. The generated .txt files are
@@ -6,6 +5,7 @@ committed and are what the tests run — this script is documentation only,
 never invoked by CI, build.rs, or the test suite. Re-running it must produce
 byte-identical files.
 """
+
 import random
 from pathlib import Path
 
@@ -14,8 +14,9 @@ SEED = 20261117
 FRAMES = 500
 KEYS = ["left", "right", "space"]
 
+
 def main():
-    for level in range(0, 60):
+    for level in range(60):
         rng = random.Random(SEED + level)
         lines = [
             f"# Room-sweep fuzz: level {level} (see ROOMS.md), seeded random input.",
@@ -32,6 +33,7 @@ def main():
                 lines.append(f"{f} {rng.choice(KEYS)} {rng.randint(1, 8)}")
         path = OUT / f"sweep-{level:02}.txt"
         path.write_text("\n".join(lines) + "\n")
+
 
 if __name__ == "__main__":
     main()
