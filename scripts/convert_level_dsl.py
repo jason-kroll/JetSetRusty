@@ -263,8 +263,15 @@ def to_dsl(fields):
     kinds = [k for _, _, k in fields["info"]]
     kind_w = max([len(k) for k in kinds] + [7])
     attr_w = max([len(a) for a, _, _ in fields["info"]] + [5])
+
+    def exit_text(n):
+        # The Bridge's right exit really is room 0, not the no-exit sentinel.
+        if fields["exits"][n] == 0 and not (fields["level"] == 1 and n == 1):
+            return "none"
+        return str(fields["exits"][n])
+
     exits = ", ".join(
-        f"{name}: {'none' if fields['exits'][n] == 0 else fields['exits'][n]}"
+        f"{name}: {exit_text(n)}"
         for n, name in enumerate(("above", "right", "below", "left"))
     )
     lines = [
@@ -339,6 +346,7 @@ def parse_dsl(text, level):
     ]
 
     return {
+        "level": level,
         "comment": text.splitlines()[0],
         "title": title,
         "exits": exits,

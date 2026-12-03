@@ -177,7 +177,7 @@ static LEVEL_DATA: [LevelData; 60] = [
     // Level 1: The Bridge
     level! {
         title: "The Bridge",
-        exits { above: none, right: none, below: none, left: 2 },
+        exits { above: none, right: 0, below: none, left: 2 },
         tiles {
             0: Space   attr 0x07  gfx *;
             1: Item    attr 0x00  gfx *;
