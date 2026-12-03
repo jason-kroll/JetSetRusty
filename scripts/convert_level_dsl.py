@@ -12,7 +12,8 @@ Verification is layered, so a broken conversion cannot print or write:
   1. the literal only parses under shape assertions (512 cells at 0..9,
      four exits, ten slots, ten 8-byte sprites, a padded item list whose
      count matches and has no holes), and every item offset must be in
-     bounds and name an empty grid cell;
+     bounds, unique, in strictly increasing row-major order, and name an
+     empty grid cell;
   2. the emitted block is re-parsed and every field is compared against
      the literal it replaces;
   3. if reference/c-original is present, the same fields are compared
@@ -197,13 +198,27 @@ def parse_literal(block, level):
 
 
 def check_item_cells(fields, level):
-    """Every item must have an in-bounds offset whose grid cell is empty.
+    """Item offsets must be unique, ordered, in bounds, and on empty cells.
 
     Item offsets are flat grid indices: offset = y * COLS + x. Checking the
     parsed cell data makes this work for both literals and existing DSL rooms.
     """
     errors = []
+    seen = {}
+    previous = None
     for number, offset in enumerate(fields["items"][: fields["count"]], start=1):
+        if offset in seen:
+            errors.append(
+                f"item {number} at offset {offset} duplicates item {seen[offset]}"
+            )
+        else:
+            seen[offset] = number
+        if previous is not None and offset < previous:
+            errors.append(
+                f"item offsets must be strictly increasing: item {number - 1} "
+                f"has offset {previous}, item {number} has offset {offset}"
+            )
+        previous = offset
         if not 0 <= offset < CELLS:
             errors.append(
                 f"item {number} has offset {offset} outside the grid range 0..{CELLS - 1}"
@@ -458,7 +473,7 @@ def main():
     src = levels_path.read_text()
 
     if args.scan:
-        status = 0
+        failures = []
         for level in range(ROOMS):
             try:
                 start, end = block_bounds(src, level)
@@ -476,13 +491,16 @@ def main():
                     f"room {level:2}: convertible ({fields['title']}, {fields['count']} items)"
                 )
             except (ConvertError, ValueError) as e:
-                status = 1
+                failures.append(str(e))
                 print(f"room {level:2}: NOT convertible: {e}")
-        if status == 0:
-            print("ALL CLEAR: every room passed; safe to proceed with item conversion.")
-        else:
+        if failures:
+            print("\nRoom failures:")
+            for failure in failures:
+                print(f"  {failure}")
             print("CANNOT CONTINUE: fix the room failures above before proceeding.")
-        sys.exit(status)
+            sys.exit(1)
+        print("ALL CLEAR: every room passed; safe to proceed with item conversion.")
+        sys.exit(0)
 
     assert_(0 <= args.level < ROOMS, f"room number must be 0..{ROOMS - 1}")
     errors = []
