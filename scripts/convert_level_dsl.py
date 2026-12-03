@@ -11,7 +11,8 @@ literal, so the same literal always converts to the same text.
 Verification is layered, so a broken conversion cannot print or write:
   1. the literal only parses under shape assertions (512 cells at 0..9,
      four exits, ten slots, ten 8-byte sprites, a padded item list whose
-     count matches and has no holes);
+     count matches and has no holes), and every item offset must be in
+     bounds and name an empty grid cell;
   2. the emitted block is re-parsed and every field is compared against
      the literal it replaces;
   3. if reference/c-original is present, the same fields are compared
@@ -193,6 +194,29 @@ def parse_literal(block, level):
         "count": count,
         "items": items,
     }
+
+
+def check_item_cells(fields, level):
+    """Every item must have an in-bounds offset whose grid cell is empty.
+
+    Item offsets are flat grid indices: offset = y * COLS + x. Checking the
+    parsed cell data makes this work for both literals and existing DSL rooms.
+    """
+    errors = []
+    for number, offset in enumerate(fields["items"][: fields["count"]], start=1):
+        if not 0 <= offset < CELLS:
+            errors.append(
+                f"item {number} has offset {offset} outside the grid range 0..{CELLS - 1}"
+            )
+            continue
+        cell = fields["data"][offset]
+        if cell != 0:
+            x, y = offset % COLS, offset // COLS
+            errors.append(
+                f"item {number} at offset {offset} (x={x}, y={y}) "
+                f"is on grid cell {cell!r}, not '.'"
+            )
+    assert_(not errors, f"room {level}: " + "; ".join(errors))
 
 
 def normalized(fields):
@@ -401,6 +425,7 @@ def convert(src, level, errors):
     literal -> DSL, re-parsed and compared field by field."""
     start, end = block_bounds(src, level)
     fields = parse_literal(src[start:end], level)
+    check_item_cells(fields, level)
     dsl = to_dsl(fields)
     got = parse_dsl(dsl, level)
     want = normalized(fields)
@@ -440,6 +465,7 @@ def main():
                 block = src[start:end]
                 if "level! {" in block:
                     got = parse_dsl(block, level)
+                    check_item_cells(got, level)
                     print(f"room {level:2}: already DSL ({got['count']} items)")
                     continue
                 errors = []
@@ -452,6 +478,10 @@ def main():
             except (ConvertError, ValueError) as e:
                 status = 1
                 print(f"room {level:2}: NOT convertible: {e}")
+        if status == 0:
+            print("ALL CLEAR: every room passed; safe to proceed with item conversion.")
+        else:
+            print("CANNOT CONTINUE: fix the room failures above before proceeding.")
         sys.exit(status)
 
     assert_(0 <= args.level < ROOMS, f"room number must be 0..{ROOMS - 1}")
