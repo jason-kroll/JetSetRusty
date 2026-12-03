@@ -66,10 +66,6 @@ struct LevelData {
 //           License (presumably by accident) all over the place. There is
 //           nothing to check map consistency, I mean this was a tiny game for
 //           a 48K Z80 machine.
-//
-//   . Sp and the C original both read 0
-//     as "no exit" — the movement code only changes roomks on a nonzero cell
-//     — so `none` is exact.
 
 /// The const grid parser behind level!. '.' is tile 0, '*' is tile 1 (Item),
 /// and '1'-'9' are tiles 1-9; any other glyph, or a row that is not LEVEL_W
@@ -111,7 +107,7 @@ macro_rules! tile_gfx {
 /// ever reads as room 0.
 macro_rules! exit {
     (none) => {
-        0
+        0 // Room 0 is actually The Off License, but that's how it was done
     };
     ($room:literal) => {
         $room
