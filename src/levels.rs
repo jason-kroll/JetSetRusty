@@ -61,9 +61,9 @@ struct LevelData {
 //   - exits: map[] in Direction order (NESW or Above, Right, Below, Left), each
 //     i32 is a room index.
 //     NOTE: 0 is used for "no exit" but this is only enforced by room design!
-//           0 actually means The Off License, so if you were to tinker with the
+//           0 actually means The Off Licence, so if you were to tinker with the
 //           room layouts you could potentially have Willy walking into the Off
-//           License (presumably by accident) all over the place. There is
+//           Licence (presumably by accident) all over the place. There is
 //           nothing to check map consistency, I mean this was a tiny game for
 //           a 48K Z80 machine.
 
@@ -103,11 +103,15 @@ macro_rules! tile_gfx {
     };
 }
 
-/// `exits x: none` — the flattened literal's zero, which no room transition
-/// ever reads as room 0.
+/// `none` maps to 0 which is how the original indicates "no exit", but 0 is
+/// actually "The Off Licence", and one room ("The Bridge") exits right to "The
+/// Off Licence". So, for our representation we make a distinction between "no
+/// exit" and "The Off Licence", but they're the same thing when the macro
+/// expands them. We want a semantic representation in the source even if it's
+/// lost at runtime.
 macro_rules! exit {
     (none) => {
-        0 // Room 0 is actually The Off License, but that's how it was done
+        0
     };
     ($room:literal) => {
         $room

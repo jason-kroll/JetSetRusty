@@ -64,9 +64,7 @@ cargo run -- --items 1
 ```
 
 NOTE: JSW has 82 items, so this really is a faster way to test the victory
-sequence than to play your way through the whole game. Possibly we should have
-an infinite lives cheat, but that doesn't work well because Willy so often gets
-stuck in a death loop.
+sequence than to play your way through the whole game.
 
 ### --windowed
 
