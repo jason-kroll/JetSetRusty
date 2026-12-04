@@ -63,6 +63,11 @@ only need to find N items (where a sensible N might be 1 for example) like so:
 cargo run -- --items 1
 ```
 
+NOTE: JSW has 82 items, so this really is a faster way to test the victory
+sequence than to play your way through the whole game. Possibly we should have
+an infinite lives cheat, but that doesn't work well because Willy so often gets
+stuck in a death loop.
+
 ### --windowed
 
 If you'd like to play JSW in a window instead of fullscreen, use this flag
