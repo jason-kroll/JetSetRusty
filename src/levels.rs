@@ -33,8 +33,8 @@ struct LevelInfo {
 #[derive(Clone, Copy)]
 struct LevelData {
     pub(crate) title: &'static str,
-    // `None` means no target room: movement wraps within this room, and a
-    // rope climb above it is capped. `Some(room)` is a real target.
+    // `None` is a solid movement boundary and caps a rope climb above the
+    // room. `Some(room)` is a real target.
     pub(crate) map: [Option<RoomId>; 4],
     pub(crate) data: [i32; LEVEL_TILES],
     pub(crate) gfx: [[u8; 8]; 10],
@@ -58,7 +58,8 @@ struct LevelData {
 //     index prefix is a review aid; the position in the list is what counts.
 //     `gfx *` is GFX_SPACE.
 //   - exits: map[] in Direction order (NESW or Above, Right, Below, Left).
-//     `none` has no target room; a number names its target `RoomId`.
+//     `none` is a solid boundary and caps an upward rope climb; a number
+//     names its target `RoomId`.
 
 /// The const grid parser behind level!. '.' is tile 0, '*' is tile 1 (Item),
 /// and '1'-'9' are tiles 1-9; any other glyph, or a row that is not LEVEL_W

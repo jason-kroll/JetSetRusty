@@ -590,7 +590,10 @@ impl Game {
     }
 
     pub(crate) fn game_change_level(&mut self, dir: Direction) {
-        let target = level_dir(self.level, dir).unwrap_or(self.level);
+        // Missing exits are solid boundaries handled by the miner call sites.
+        let Some(target) = level_dir(self.level, dir) else {
+            return;
+        };
 
         // Special case for R_ABOVE from THEDRIVE or FIRSTLANDING
         if dir == Direction::Above

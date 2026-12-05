@@ -16,7 +16,7 @@ use crate::audio::AudioCommand;
 use crate::common::{Key, RoomId};
 use crate::dispatch::{DiePhase, Pending, Screen};
 use crate::game::{Direction, Facing, Game, GameMode, Miner, NIGHTMAREROOM};
-use crate::levels::{LevelsFx, TileType};
+use crate::levels::{LevelsFx, TileType, level_dir};
 use crate::misc::{Timer, timer_set, timer_update};
 use crate::video::Video;
 
@@ -211,7 +211,10 @@ fn is_solid(levels: &LevelsFx, tile: i32, miner: &mut Miner) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum JumpOutcome {
-    Above,
+    Above {
+        y: i32,
+        tile: i32,
+    },
     BumpHead {
         y: i32,
         tile: i32,
@@ -230,10 +233,13 @@ enum JumpOutcome {
 fn jump_step(jump_idx: usize, y: i32, tile: i32, lookup: &dyn Fn(i32) -> TileType) -> JumpOutcome {
     let j = JUMP_INFO[jump_idx];
     let ny = y + j.jump;
-    if ny < 0 {
-        return JumpOutcome::Above;
-    }
     let nt = tile + j.tile;
+    if ny < 0 {
+        return JumpOutcome::Above {
+            y: (ny + 8) & 120,
+            tile: nt + 32,
+        };
+    }
     if lookup(nt) == TileType::Solid || lookup(nt + 1) == TileType::Solid {
         return JumpOutcome::BumpHead {
             y: (ny + 8) & 120,
@@ -347,7 +353,9 @@ impl Game {
             }
 
             if self.miner.x == 30 * 8 {
-                self.game_change_level(Direction::Right);
+                if level_dir(self.level, Direction::Right).is_some() {
+                    self.game_change_level(Direction::Right);
+                }
                 return;
             }
 
@@ -375,7 +383,9 @@ impl Game {
             }
 
             if self.miner.x == 0 {
-                self.game_change_level(Direction::Left);
+                if level_dir(self.level, Direction::Left).is_some() {
+                    self.game_change_level(Direction::Left);
+                }
                 return;
             }
 
@@ -443,6 +453,14 @@ impl Game {
 }
 
 impl Game {
+    fn bump_head(&mut self, y: i32, tile: i32) {
+        self.miner.y = y;
+        self.miner.tile = tile;
+        self.miner.align = 4;
+        self.miner.air = 2;
+        self.miner.moving = false;
+    }
+
     fn do_miner_ticker(&mut self) {
         let convey_dir = Conveyor::None;
 
@@ -459,17 +477,17 @@ impl Game {
                 self.miner.tile,
                 &|t| self.levels.tile_type(t, air, jump),
             ) {
-                JumpOutcome::Above => {
-                    self.game_change_level(Direction::Above);
+                JumpOutcome::Above { y, tile } => {
+                    if level_dir(self.level, Direction::Above).is_some() {
+                        self.game_change_level(Direction::Above);
+                    } else {
+                        self.bump_head(y, tile);
+                    }
                     return;
                 }
                 JumpOutcome::BumpHead { y, tile } => {
                     // we need to re-align Willy
-                    self.miner.y = y;
-                    self.miner.tile = tile;
-                    self.miner.align = 4;
-                    self.miner.air = 2;
-                    self.miner.moving = false;
+                    self.bump_head(y, tile);
                     return;
                 }
                 JumpOutcome::Rise {
@@ -510,7 +528,14 @@ impl Game {
                 self.levels.tile_type(t, air, jump)
             }) {
                 GroundOutcome::Below => {
-                    self.game_change_level(Direction::Below);
+                    if level_dir(self.level, Direction::Below).is_some() {
+                        self.game_change_level(Direction::Below);
+                    } else {
+                        // A missing exit is an invisible floor, including input.
+                        self.miner.air = 0;
+                        self.update_dir(Conveyor::None);
+                        self.move_left_right();
+                    }
                     return;
                 }
                 GroundOutcome::HarmPass => {
@@ -561,7 +586,11 @@ impl Game {
         self.do_miner_ticker();
 
         if self.miner.y < 0 {
-            self.game_change_level(Direction::Above);
+            if level_dir(self.level, Direction::Above).is_some() {
+                self.game_change_level(Direction::Above);
+            } else {
+                self.bump_head((self.miner.y + 8) & 120, self.miner.tile + 32);
+            }
         }
     }
 }
@@ -637,6 +666,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::{FrameInput, Joy};
 
     #[test]
     fn decide_movement_matches_the_c_flag_chain() {
@@ -673,6 +703,19 @@ mod tests {
             jump,
             ..Default::default()
         }
+    }
+
+    fn world_in_room(level: RoomId) -> Game {
+        let mut world = Game::new(0, "test", -1);
+        world.level = level;
+        world.levels.init(&mut world.video, level);
+        world
+    }
+
+    fn hold_key(world: &mut Game, key: Key) {
+        let mut held = [false; 36];
+        held[key as usize] = true;
+        world.input = FrameInput::new(Vec::new(), held, Joy::new());
     }
 
     #[test]
@@ -763,7 +806,10 @@ mod tests {
     fn jump_step_above_when_y_goes_negative() {
         let tiles = [TileType::Space; 512];
         let lookup = lookup_of(&tiles);
-        assert_eq!(jump_step(0, 2, 100, &lookup), JumpOutcome::Above);
+        assert_eq!(
+            jump_step(0, 2, 100, &lookup),
+            JumpOutcome::Above { y: 0, tile: 100 }
+        );
     }
 
     #[test]
@@ -923,5 +969,159 @@ mod tests {
                 pitch: 66,
             }
         );
+    }
+
+    #[test]
+    fn missing_left_exit_blocks_and_allows_moving_away() {
+        let room = RoomId::from_index(43); // Conservatory Roof has no left exit.
+        let mut world = world_in_room(room);
+        world.miner = Miner {
+            x: 0,
+            y: 104,
+            tile: 13 * 32,
+            align: 4,
+            dir: Facing::Left,
+            moving: true,
+            ..Default::default()
+        };
+
+        world.move_left_right();
+        assert_eq!(world.level, room);
+        assert_eq!(world.miner.x, 0);
+        assert_eq!(world.miner.tile, 13 * 32);
+
+        world.miner.dir = Facing::Right;
+        world.miner.frame = 3;
+        world.move_left_right();
+        assert_eq!(world.level, room);
+        assert_eq!(world.miner.x, 8);
+        assert_eq!(world.miner.tile, 13 * 32 + 1);
+    }
+
+    #[test]
+    fn missing_right_exit_blocks_and_allows_moving_away() {
+        let room = RoomId::from_index(0); // The Off Licence has no right exit.
+        let mut world = world_in_room(room);
+        world.miner = Miner {
+            x: 30 * 8,
+            y: 104,
+            tile: 13 * 32 + 30,
+            align: 4,
+            frame: 3,
+            dir: Facing::Right,
+            moving: true,
+            ..Default::default()
+        };
+
+        world.move_left_right();
+        assert_eq!(world.level, room);
+        assert_eq!(world.miner.x, 30 * 8);
+        assert_eq!(world.miner.tile, 13 * 32 + 30);
+
+        world.miner.dir = Facing::Left;
+        world.miner.frame = 0;
+        world.move_left_right();
+        assert_eq!(world.level, room);
+        assert_eq!(world.miner.x, 29 * 8);
+        assert_eq!(world.miner.tile, 13 * 32 + 29);
+    }
+
+    #[test]
+    fn missing_above_exit_bumps_head_without_repeating_transition() {
+        let room = RoomId::from_index(0); // The Off Licence has no above exit.
+        let mut world = world_in_room(room);
+        world.miner = Miner {
+            x: 16 * 8,
+            y: 2,
+            tile: 16,
+            align: 6,
+            air: 1,
+            moving: true,
+            ..Default::default()
+        };
+
+        world.miner_ticker();
+        assert_eq!(world.level, room);
+        assert_eq!(world.miner.y, 0);
+        assert_eq!(world.miner.tile, 16);
+        assert_eq!(world.miner.align, 4);
+        assert_eq!(world.miner.air, 2);
+        assert!(!world.miner.moving);
+
+        world.miner_ticker();
+        assert_eq!(world.level, room);
+        assert_eq!(world.miner.y, 4);
+        assert_eq!(world.miner.air, 3);
+    }
+
+    #[test]
+    fn missing_above_exit_repairs_negative_ramp_position() {
+        let room = RoomId::from_index(0);
+        let mut world = world_in_room(room);
+        world.miner = Miner {
+            x: 16 * 8,
+            y: -8,
+            tile: -16,
+            align: 4,
+            moving: true,
+            ..Default::default()
+        };
+
+        world.miner_ticker();
+        assert_eq!(world.level, room);
+        assert_eq!(world.miner.y, 0);
+        assert_eq!(world.miner.tile, 16);
+        assert_eq!(world.miner.align, 4);
+        assert_eq!(world.miner.air, 2);
+        assert!(!world.miner.moving);
+    }
+
+    #[test]
+    fn missing_below_exit_lands_and_allows_horizontal_movement() {
+        let room = RoomId::from_index(0); // The Off Licence has no below exit.
+        let mut world = world_in_room(room);
+        world.miner = Miner {
+            x: 16 * 8,
+            y: 15 * 8,
+            tile: 15 * 32 + 16,
+            align: 4,
+            air: 5,
+            dir: Facing::Right,
+            ..Default::default()
+        };
+        hold_key(&mut world, Key::Right);
+
+        world.miner_ticker();
+        assert_eq!(world.level, room);
+        assert_eq!(world.miner.y, 15 * 8);
+        assert_eq!(world.miner.air, 0);
+
+        for _ in 0..3 {
+            world.miner_ticker();
+        }
+        assert_eq!(world.level, room);
+        assert_eq!(world.miner.x, 17 * 8);
+        assert_eq!(world.miner.tile, 15 * 32 + 17);
+        assert_eq!(world.miner.air, 0);
+    }
+
+    #[test]
+    fn bridge_right_exit_still_enters_room_zero() {
+        let mut world = world_in_room(RoomId::from_index(1));
+        world.miner = Miner {
+            x: 30 * 8,
+            y: 15 * 8,
+            tile: 15 * 32 + 30,
+            align: 4,
+            frame: 3,
+            dir: Facing::Right,
+            moving: true,
+            ..Default::default()
+        };
+
+        world.move_left_right();
+        assert_eq!(world.level, RoomId::from_index(0));
+        assert_eq!(world.miner.x, 0);
+        assert_eq!(world.miner.tile, 15 * 32);
     }
 }
