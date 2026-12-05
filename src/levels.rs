@@ -33,10 +33,9 @@ struct LevelInfo {
 #[derive(Clone, Copy)]
 struct LevelData {
     pub(crate) title: &'static str,
-    // Exit cells: the target room 1..=59, or 0 = "no exit" (inherited from
-    // C, where 0 collides with valid room 0). Kept i32 for that sentinel;
-    // see room_from_map_cell in game.rs.
-    pub(crate) map: [i32; 4],
+    // `None` means no target room: movement wraps within this room, and a
+    // rope climb above it is capped. `Some(room)` is a real target.
+    pub(crate) map: [Option<RoomId>; 4],
     pub(crate) data: [i32; LEVEL_TILES],
     pub(crate) gfx: [[u8; 8]; 10],
     pub(crate) info: [LevelInfo; 10],
@@ -58,14 +57,8 @@ struct LevelData {
 //     attr/type that the flattened arrays kept apart (gfx[] and info[]). The
 //     index prefix is a review aid; the position in the list is what counts.
 //     `gfx *` is GFX_SPACE.
-//   - exits: map[] in Direction order (NESW or Above, Right, Below, Left), each
-//     i32 is a room index.
-//     NOTE: 0 is used for "no exit" but this is only enforced by room design!
-//           0 actually means The Off Licence, so if you were to tinker with the
-//           room layouts you could potentially have Willy walking into the Off
-//           Licence (presumably by accident) all over the place. There is
-//           nothing to check map consistency, I mean this was a tiny game for
-//           a 48K Z80 machine.
+//   - exits: map[] in Direction order (NESW or Above, Right, Below, Left).
+//     `none` has no target room; a number names its target `RoomId`.
 
 /// The const grid parser behind level!. '.' is tile 0, '*' is tile 1 (Item),
 /// and '1'-'9' are tiles 1-9; any other glyph, or a row that is not LEVEL_W
@@ -103,18 +96,14 @@ macro_rules! tile_gfx {
     };
 }
 
-/// `none` maps to 0 which is how the original indicates "no exit", but 0 is
-/// actually "The Off Licence", and one room ("The Bridge") exits right to "The
-/// Off Licence". So, for our representation we make a distinction between "no
-/// exit" and "The Off Licence", but they're the same thing when the macro
-/// expands them. We want a semantic representation in the source even if it's
-/// lost at runtime.
+/// `none` expands to `None`; a room number expands to `Some(RoomId)`.
+/// Const evaluation rejects room numbers outside `RoomId`'s bounds.
 macro_rules! exit {
     (none) => {
-        0
+        None
     };
     ($room:literal) => {
-        $room
+        Some(RoomId::from_index($room))
     };
 }
 
@@ -2439,7 +2428,7 @@ struct Tile {
     pub(crate) draw_mode: DrawMode,
 }
 
-pub(crate) fn level_dir(level: RoomId, dir: Direction) -> i32 {
+pub(crate) fn level_dir(level: RoomId, dir: Direction) -> Option<RoomId> {
     LEVEL_DATA[level.index()].map[dir as usize]
 }
 

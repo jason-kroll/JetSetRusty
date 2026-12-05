@@ -590,9 +590,7 @@ impl Game {
     }
 
     pub(crate) fn game_change_level(&mut self, dir: Direction) {
-        // int level = level_dir(dir) - the raw map cell (i32; 0 is the "no exit"
-        // sentinel, which collides with valid room 0 - see LevelData.map).
-        let target = room_from_map_cell(level_dir(self.level, dir));
+        let target = level_dir(self.level, dir).unwrap_or(self.level);
 
         // Special case for R_ABOVE from THEDRIVE or FIRSTLANDING
         if dir == Direction::Above
@@ -867,14 +865,6 @@ impl Game {
         // timer_update returns only 0 or 1 and `!= 0` is the exact bool flip.
         self.flash ^= timer_update(timer_flash) != 0;
     }
-}
-
-/// Re-wrap a `LevelData.map` exit cell as a `RoomId`. The cells are
-/// data-guaranteed rooms (0..=59); 0 doubles as the "no exit" sentinel,
-/// which collides with valid room 0 - documented on `LevelData.map`.
-/// `from_index` re-asserts the bound, which never fires on the data.
-fn room_from_map_cell(cell: i32) -> RoomId {
-    RoomId::from_index(u8::try_from(cell).expect("map cell fits u8"))
 }
 
 #[cfg(test)]

@@ -280,8 +280,11 @@ impl RopeState {
                 let current_rope = *willy_rope;
                 let seg = current_rope + dir.step_sign(willy_left);
 
-                let level_dir = level_dir(level, Direction::Above);
-                let adjusted_seg = if level_dir == 0 && seg < 15 { 15 } else { seg };
+                let adjusted_seg = if level_dir(level, Direction::Above).is_none() && seg < 15 {
+                    15
+                } else {
+                    seg
+                };
 
                 if adjusted_seg < ROPE_SEGS {
                     *willy_rope = adjusted_seg;
